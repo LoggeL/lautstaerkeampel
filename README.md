@@ -1,5 +1,7 @@
 # Lautstärkeampel
 
+**Live:** https://loggel.github.io/lautstaerkeampel/
+
 Eine Lautstärkeampel für Gruppenarbeitsphasen – als einzelne, statische HTML-Seite.
 Sie läuft komplett im Browser: **es wird nichts aufgenommen, gespeichert oder übertragen**.
 Aus dem Mikrofonsignal wird nur fortlaufend die momentane Lautstärke berechnet.
