@@ -1,0 +1,2345 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lautstärkeampel</title>
+<meta name="description" content="Lautstärkeampel für Gruppenarbeitsphasen. Läuft komplett im Browser: keine Aufnahme, keine Datenübertragung.">
+<meta name="theme-color" content="#07090d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 64'%3E%3Crect width='32' height='64' rx='10' fill='%231d2127'/%3E%3Ccircle cx='16' cy='13' r='8' fill='%23ff3b30'/%3E%3Ccircle cx='16' cy='32' r='8' fill='%23ffc800'/%3E%3Ccircle cx='16' cy='51' r='8' fill='%232fd160'/%3E%3C/svg%3E">
+<style>
+  /* ================================================================
+     Farben & Variablen
+     ================================================================ */
+  :root {
+    --bg: #07090d;
+    --glass: rgba(18, 22, 29, .72);
+    --glass-solid: rgba(22, 26, 33, .9);
+    --glass-strong: rgba(16, 19, 25, .9);
+    --glass-line: rgba(255, 255, 255, .09);
+    --text: #eef2f7;
+    --muted: #97a3b4;
+    --soft: rgba(255, 255, 255, .06);
+    --accent: #6c8cff;
+    --accent-2: #a46cff;
+    --red: #ff3b30;
+    --yellow: #ffc800;
+    --green: #2fd160;
+    --red-text: #ff6b62;
+    --yellow-text: #ffd84d;
+    --green-text: #5fe08a;
+    --heat: 0;
+    --lvl: 0;
+    --hover: rgba(255, 255, 255, .1);
+    --toggle-off: rgba(255, 255, 255, .2);
+    color-scheme: dark;
+  }
+  body.light {
+    --bg: #eef1f6;
+    --glass: rgba(255, 255, 255, .78);
+    --glass-solid: rgba(255, 255, 255, .92);
+    --glass-strong: rgba(255, 255, 255, .94);
+    --glass-line: rgba(15, 23, 42, .1);
+    --text: #141821;
+    --muted: #586375;
+    --soft: rgba(15, 23, 42, .06);
+    --accent: #4f6bff;
+    --accent-2: #8b4dff;
+    --red-text: #c8261c;
+    --yellow-text: #8f6a00;
+    --green-text: #18803c;
+    --hover: rgba(15, 23, 42, .08);
+    --toggle-off: rgba(15, 23, 42, .2);
+    color-scheme: light;
+  }
+  /* Wenn es heiß wird, wird auch das helle Schema dunkel – sonst ist nichts mehr lesbar */
+  body.hot {
+    --bg: #120302;
+    --glass: rgba(30, 8, 4, .62);
+    --glass-solid: rgba(34, 10, 6, .9);
+    --hover: rgba(255, 255, 255, .1);
+    --toggle-off: rgba(255, 255, 255, .2);
+    --glass-strong: rgba(28, 10, 6, .92);
+    --glass-line: rgba(255, 140, 80, .18);
+    --text: #fff1e8;
+    --muted: #f0b9a0;
+    --soft: rgba(255, 160, 120, .08);
+    --red-text: #ff7a55;
+    --yellow-text: #ffd84d;
+    --green-text: #5fe08a;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color .6s, color .6s;
+  }
+  body > :not(.backdrop):not(dialog):not(.notice) { position: relative; z-index: 1; }
+  button, select, input { font: inherit; color: inherit; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  /* ================================================================
+     Hintergrund: Farbaura + Höllenfeuer
+     ================================================================ */
+  .backdrop { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .aura {
+    position: absolute; inset: -8%;
+    opacity: 0;
+    transition: opacity 1.4s ease;
+    animation: drift 28s ease-in-out infinite alternate;
+    will-change: transform;
+  }
+  /* Während der Messung und bei offenem Dialog steht der Hintergrund still (spart Rechenleistung) */
+  body.running .aura, body.dlg-open .aura { animation-play-state: paused; }
+  .a-idle  { background: radial-gradient(40% 35% at 30% 35%, rgba(108,140,255,.28), transparent 70%), radial-gradient(35% 35% at 75% 70%, rgba(164,108,255,.22), transparent 70%); }
+  .a-green { background: radial-gradient(42% 38% at 28% 40%, rgba(47,209,96,.30), transparent 70%), radial-gradient(38% 34% at 78% 68%, rgba(0,190,170,.18), transparent 70%); }
+  .a-yellow{ background: radial-gradient(42% 38% at 28% 40%, rgba(255,200,0,.30), transparent 70%), radial-gradient(38% 34% at 78% 70%, rgba(255,130,0,.22), transparent 70%); }
+  .a-red   { background: radial-gradient(45% 40% at 28% 42%, rgba(255,59,48,.38), transparent 70%), radial-gradient(40% 36% at 76% 72%, rgba(255,90,0,.30), transparent 70%); }
+  body[data-state="-1"] .a-idle,
+  body[data-state="0"] .a-green,
+  body[data-state="1"] .a-yellow,
+  body[data-state="2"] .a-red { opacity: 1; }
+  body.light:not(.hot) .aura { mix-blend-mode: multiply; }
+  body.light .a-idle { opacity: 0; }
+  body.light[data-state="-1"] .a-idle { opacity: .7; }
+  @keyframes drift {
+    0%   { transform: translate3d(-3%, -2%, 0) scale(1); }
+    50%  { transform: translate3d(2%, 3%, 0) scale(1.06); }
+    100% { transform: translate3d(4%, -3%, 0) scale(1.02); }
+  }
+
+  .inferno {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(120% 70% at 50% 110%, #ff5a00 0%, #c41d00 28%, #5c0800 52%, transparent 75%),
+      linear-gradient(to top, #2a0400 0%, #160200 45%, #090000 100%);
+    opacity: calc(var(--heat) * var(--heat) * 1.1);
+  }
+  #fire { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(20,0,0,.85) 100%);
+    opacity: var(--heat);
+  }
+
+  /* ================================================================
+     Kopfzeile (Glas)
+     ================================================================ */
+  .topbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+    margin: .75rem .75rem 0;
+    padding: .5rem .6rem .5rem 1rem;
+    border-radius: 1.1rem;
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    backdrop-filter: blur(18px) saturate(1.4);
+    box-shadow: 0 .6rem 2rem rgba(0,0,0,.18);
+    transition: opacity .5s ease, transform .5s ease, background-color .6s;
+  }
+  body.idle .topbar { opacity: 0; transform: translateY(-.6rem); pointer-events: none; }
+  body.idle { cursor: none; }
+  .brand { display: flex; align-items: center; gap: .6rem; margin-right: auto; font-weight: 800; letter-spacing: -.01em; font-size: 1.05rem; }
+  .brand svg { width: 13px; height: 26px; flex: none; filter: drop-shadow(0 0 6px rgba(255,200,0,.35)); }
+  .brand span {
+    background: linear-gradient(90deg, var(--text), var(--muted));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .btn {
+    display: inline-flex; align-items: center; gap: .45rem;
+    padding: .55rem .95rem;
+    border-radius: 999px;
+    border: 1px solid var(--glass-line);
+    background: var(--soft);
+    cursor: pointer;
+    line-height: 1.15;
+    transition: background-color .2s, transform .12s, box-shadow .2s, border-color .2s;
+  }
+  .btn:hover { background: var(--hover); }
+  .btn:active { transform: scale(.97); }
+  .btn svg { width: 1.05em; height: 1.05em; flex: none; }
+  .btn.primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    border-color: transparent; color: #fff; font-weight: 700;
+    box-shadow: 0 .4rem 1.4rem rgba(108, 140, 255, .4);
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+  body.running .btn.primary { background: linear-gradient(135deg, #3a4660, #2a3246); box-shadow: none; }
+  body.light.running:not(.hot) .btn.primary { background: linear-gradient(135deg, #5b6478, #3f475a); }
+  .btn.danger { color: var(--red-text); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+  .i-pause { display: none; }
+  body.running .i-play { display: none; }
+  body.running .i-pause { display: inline; }
+  .select {
+    appearance: none; -webkit-appearance: none;
+    padding: .55rem 2.2rem .55rem 1rem;
+    border-radius: 999px;
+    border: 1px solid var(--glass-line);
+    background: var(--soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%2397a3b4'%3E%3Cpath d='M5.5 7.5 10 12l4.5-4.5'/%3E%3C/svg%3E") no-repeat right .7rem center / 1rem;
+    max-width: 15rem;
+    cursor: pointer;
+  }
+  .select option { background: #1a1e25; color: #eef2f7; }
+  body.light:not(.hot) .select option { background: #fff; color: #141821; }
+  @media (max-width: 860px) { .btn .lbl { display: none; } .btn { padding: .6rem .7rem; } .brand span { display: none; } }
+
+  .notice {
+    position: fixed; top: var(--notice-top, 4.9rem); left: .75rem; right: .75rem; z-index: 20;
+    display: flex; align-items: flex-start; gap: .75rem;
+    max-width: 60rem; margin: 0 auto;
+    padding: .8rem 1rem;
+    border-radius: 1rem;
+    border: 1px solid rgba(255, 59, 48, .55);
+    background: rgba(58, 16, 16, .96);
+    color: #fff1ee;
+    box-shadow: 0 1rem 3rem rgba(0,0,0,.4);
+  }
+  body.light:not(.hot) .notice { background: rgba(255, 236, 234, .98); color: #3a0d0a; }
+  .notice.dlg { position: static; margin: .8rem 1.3rem 0; box-shadow: none; }
+  .notice[hidden] { display: none; }
+  .notice p { margin: 0; flex: 1; }
+  .notice button { background: none; border: 0; cursor: pointer; font-size: 1.1rem; padding: 0 .2rem; }
+
+  /* ================================================================
+     Bühne
+     ================================================================ */
+  main { flex: 1; display: flex; min-height: 0; }
+  .stage {
+    --lamp: min(calc((100dvh - 9.5rem) / 3.9), 26vw);
+    flex: 1;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(1.5rem, 6vmin, 6rem);
+    padding: clamp(1rem, 3vmin, 3rem) clamp(1rem, 6vmin, 6rem);
+  }
+  body.quake .stage { animation: quake .55s cubic-bezier(.36,.07,.19,.97); }
+  @keyframes quake {
+    10%, 90% { transform: translate3d(-2px, 1px, 0); }
+    20%, 80% { transform: translate3d(4px, -2px, 0); }
+    30%, 50%, 70% { transform: translate3d(-6px, 2px, 0); }
+    40%, 60% { transform: translate3d(6px, -1px, 0); }
+  }
+  .info { display: flex; flex-direction: column; gap: clamp(.9rem, 2.8vmin, 2.2rem); min-width: 0; }
+
+  .group-chip {
+    align-self: flex-start;
+    display: inline-flex; align-items: center; gap: .55rem;
+    margin: 0;
+    padding: .4rem 1rem .4rem .8rem;
+    border-radius: 999px;
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
+    font-size: clamp(1rem, 2.6vmin, 1.8rem);
+    font-weight: 700;
+    color: var(--muted);
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .group-chip::before {
+    content: ''; width: .6em; height: .6em; border-radius: 50%; flex: none;
+    background: var(--muted);
+    box-shadow: 0 0 0 .2em var(--soft);
+  }
+  body[data-state="0"] .group-chip::before { background: var(--green); box-shadow: 0 0 .7em var(--green); }
+  body[data-state="1"] .group-chip::before { background: var(--yellow); box-shadow: 0 0 .7em var(--yellow); }
+  body[data-state="2"] .group-chip::before { background: var(--red); box-shadow: 0 0 .7em var(--red); }
+
+  .state-label {
+    margin: 0;
+    font-size: clamp(2.2rem, 9vmin, 8rem);
+    font-weight: 900;
+    letter-spacing: -.025em;
+    line-height: 1.02;
+    overflow-wrap: anywhere;
+    min-height: 1.02em;
+    color: var(--muted);
+    transition: color .35s;
+  }
+  .state-label.small { font-size: clamp(1.7rem, 6vmin, 5rem); }
+  body[data-state="0"] .state-label { color: var(--green-text); text-shadow: 0 0 .6em rgba(47, 209, 96, .25); }
+  body[data-state="1"] .state-label { color: var(--yellow-text); text-shadow: 0 0 .6em rgba(255, 200, 0, .25); }
+  body[data-state="2"] .state-label { color: var(--red-text); text-shadow: 0 0 .6em rgba(255, 59, 48, .3); }
+  /* Feuerschrift */
+  body.fx[data-state="2"] .state-label {
+    background: linear-gradient(180deg, #fff7c9 0%, #ffd23f 30%, #ff7a00 62%, #e3200b 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    text-shadow: none;
+    filter: drop-shadow(0 0 .18em rgba(255, 90, 0, .8)) drop-shadow(0 .05em .4em rgba(255, 30, 0, .5));
+    animation: flicker 2.4s infinite;
+  }
+  @keyframes flicker {
+    0%, 100% { opacity: 1; }
+    8% { opacity: .86; } 10% { opacity: 1; }
+    42% { opacity: .93; } 44% { opacity: 1; }
+    71% { opacity: .82; } 73% { opacity: 1; }
+  }
+  .state-label.pop { animation: pop .45s cubic-bezier(.2, 1.4, .4, 1); }
+  body.fx[data-state="2"] .state-label.pop { animation: pop .45s cubic-bezier(.2, 1.4, .4, 1), flicker 2.4s .45s infinite; }
+  @keyframes pop { from { transform: scale(.9); opacity: .2; } to { transform: scale(1); opacity: 1; } }
+
+  /* ---------------- Ampel ---------------- */
+  .signal {
+    position: relative;
+    isolation: isolate; /* Leuchtschein über dem Gehäuse, aber unter allen Lampen */
+    display: flex; flex-direction: column;
+    gap: calc(var(--lamp) * .17);
+    padding: calc(var(--lamp) * .2) calc(var(--lamp) * .17);
+    border-radius: calc(var(--lamp) * .38);
+    background:
+      linear-gradient(100deg, rgba(255,255,255,.09) 0%, transparent 18%, transparent 82%, rgba(0,0,0,.3) 100%),
+      linear-gradient(180deg, #2d333c 0%, #181c22 40%, #0e1014 100%);
+    box-shadow:
+      0 2.5rem 5rem rgba(0,0,0,.55),
+      0 0 0 1px rgba(255,255,255,.05),
+      inset 0 1px 0 rgba(255,255,255,.12),
+      inset 0 -2px 6px rgba(0,0,0,.6);
+  }
+  .signal::before, .signal::after {    /* Schrauben */
+    content: ''; position: absolute; left: 50%;
+    width: calc(var(--lamp) * .06); height: calc(var(--lamp) * .06);
+    margin-left: calc(var(--lamp) * -.03);
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #5a626e, #1a1d22);
+    box-shadow: 0 1px 1px rgba(0,0,0,.6);
+  }
+  .signal::before { top: calc(var(--lamp) * .065); }
+  .signal::after { bottom: calc(var(--lamp) * .065); }
+
+  .socket {
+    position: relative;
+    width: var(--lamp); height: var(--lamp);
+    border-radius: 50%;
+    padding: calc(var(--lamp) * .055);
+    background: radial-gradient(circle, #030405 62%, #20252c 100%);
+    box-shadow: inset 0 3px 8px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.07);
+  }
+  .socket::after {               /* Blende (Schute) über der Lampe */
+    content: '';
+    position: absolute; inset: -9%;
+    border-radius: 50%;
+    border: calc(var(--lamp) * .085) solid transparent;
+    border-top-color: #252a31;
+    filter: drop-shadow(0 calc(var(--lamp) * .03) calc(var(--lamp) * .03) rgba(0,0,0,.75));
+    pointer-events: none;
+    z-index: 3;
+  }
+  .lens {
+    --c: #888; --c-hi: #fff; --c-deep: #333; --c-dim: #222; --c-dim-hi: #2a2a2a; --c-dim-lo: #111;
+    position: relative;
+    width: 100%; height: 100%;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 50% 55%, var(--c-dim-hi) 0%, var(--c-dim) 55%, var(--c-dim-lo) 100%);
+    transition: background .3s, box-shadow .3s, filter .3s;
+    overflow: hidden;
+  }
+  .lens::before {               /* LED-Raster */
+    content: ''; position: absolute; inset: 0; border-radius: 50%;
+    background-image: radial-gradient(circle, rgba(255,255,255,.07) 28%, transparent 34%);
+    background-size: calc(var(--lamp) / 13) calc(var(--lamp) / 13);
+    background-position: center;
+    opacity: .9;
+    z-index: 1;
+  }
+  .lens::after {                /* Glasreflex */
+    content: ''; position: absolute; inset: 0; border-radius: 50%;
+    background: radial-gradient(ellipse 55% 38% at 36% 24%, rgba(255,255,255,.24), transparent 70%);
+    z-index: 2;
+  }
+  .lamp-red    .lens { --c: #ff3b30; --c-hi: #ffb3a8; --c-deep: #a30d05; --c-dim: #2c0b0a; --c-dim-hi: #36100e; --c-dim-lo: #180605; }
+  .lamp-yellow .lens { --c: #ffc800; --c-hi: #fff2b0; --c-deep: #b37400; --c-dim: #2b2306; --c-dim-hi: #352b0b; --c-dim-lo: #181303; }
+  .lamp-green  .lens { --c: #2fd160; --c-hi: #c4ffd6; --c-deep: #0a7430; --c-dim: #0a2413; --c-dim-hi: #0f2e19; --c-dim-lo: #05140a; }
+  .socket.on .lens {
+    background: radial-gradient(circle at 46% 42%, #fff 0%, var(--c-hi) 16%, var(--c) 52%, var(--c-deep) 100%);
+    box-shadow: inset 0 0 calc(var(--lamp) * .12) rgba(255,255,255,.35);
+  }
+  .socket.on .lens::before { background-image: radial-gradient(circle, rgba(255,255,255,.35) 26%, transparent 34%); opacity: .6; }
+  /* Leuchtschein: feste Schattengröße, die Lautstärke steuert nur opacity/transform (billig für die GPU) */
+  .socket .glow {
+    position: absolute; inset: 0; border-radius: 50%;
+    pointer-events: none; opacity: 0;
+    transition: opacity .25s, transform .25s;
+    z-index: -1;
+    box-shadow:
+      0 0 calc(var(--lamp) * .7) calc(var(--lamp) * .14) var(--c-glow),
+      0 0 calc(var(--lamp) * 1.8) calc(var(--lamp) * .05) var(--c-glow2);
+  }
+  .socket.on .glow {
+    opacity: calc(.45 + .55 * var(--lvl));
+    transform: scale(calc(.82 + .22 * var(--lvl)));
+    will-change: opacity, transform;
+  }
+  .lamp-red .glow    { --c-glow: rgba(255,59,48,.75); --c-glow2: rgba(255,59,48,.32); }
+  .lamp-yellow .glow { --c-glow: rgba(255,190,0,.6);  --c-glow2: rgba(255,190,0,.27); }
+  .lamp-green .glow  { --c-glow: rgba(47,209,96,.6);  --c-glow2: rgba(47,209,96,.27); }
+  .socket.on.lamp-red { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(1.035); } }
+
+  .face { position: absolute; inset: 20%; width: 60%; height: 60%; display: none; z-index: 2; }
+  body.faces .face { display: block; }
+  .face * { fill: none; stroke: rgba(255,255,255,.08); stroke-width: 7; stroke-linecap: round; }
+  .face circle { fill: rgba(255,255,255,.08); stroke: none; }
+  .socket.on .face * { stroke: rgba(0,0,0,.55); }
+  .socket.on .face circle { fill: rgba(0,0,0,.55); stroke: none; }
+
+  /* ---------------- LED-Pegel ---------------- */
+  .meter { --y: 45%; --r: 70%; position: relative; }
+  .leds {
+    display: grid;
+    grid-template-columns: repeat(40, 1fr);
+    gap: clamp(2px, .4vmin, 5px);
+    height: clamp(1.3rem, 4vmin, 2.8rem);
+    padding: clamp(4px, .6vmin, 7px);
+    border-radius: .9rem;
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
+  }
+  .leds i {
+    display: block;
+    border-radius: 3px;
+    background: var(--seg-dim);
+  }
+  .leds i.z0 { --seg: #2fd160; --seg-dim: rgba(47,209,96,.14); --seg-hi: #9ff0b8; --seg-glow: rgba(47,209,96,.6); }
+  .leds i.z1 { --seg: #ffc800; --seg-dim: rgba(255,200,0,.14); --seg-hi: #ffe58a; --seg-glow: rgba(255,200,0,.6); }
+  .leds i.z2 { --seg: #ff3b30; --seg-dim: rgba(255,59,48,.14); --seg-hi: #ffa39d; --seg-glow: rgba(255,59,48,.65); }
+  .leds i.on {
+    background: linear-gradient(180deg, var(--seg-hi), var(--seg) 55%);
+    box-shadow: 0 0 .7em var(--seg-glow);
+  }
+  .leds i.pk { background: var(--seg-hi); box-shadow: 0 0 .6em var(--seg); }
+  .ticks { position: relative; height: 1.4rem; color: var(--muted); font-size: clamp(.75rem, 1.6vmin, 1rem); }
+  .ticks span { position: absolute; top: .3rem; transform: translateX(-50%); white-space: nowrap; }
+  .ticks span::before { content: '▲'; display: block; text-align: center; font-size: .55em; line-height: 1; margin-bottom: .1rem; }
+  .ticks .t-y { left: var(--y); color: var(--yellow-text); }
+  .ticks .t-r { left: var(--r); color: var(--red-text); }
+  .ticks .t-l { left: 0; transform: none; }
+  .ticks .t-h { right: 0; left: auto; transform: none; }
+  .ticks .t-l::before, .ticks .t-h::before { content: none; }
+
+  /* ---------------- Zeit + Auswertung ---------------- */
+  .facts { display: flex; flex-wrap: wrap; gap: clamp(1rem, 3.5vmin, 3rem); align-items: center; }
+  .ring { position: relative; width: clamp(6.5rem, 17vmin, 12rem); aspect-ratio: 1; flex: none; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+  .ring circle { fill: none; stroke-width: 7; }
+  .ring .track { stroke: var(--soft); }
+  .ring .prog {
+    stroke: url(#ringGrad);
+    stroke-linecap: round;
+    stroke-dasharray: 326.73 326.73;
+    stroke-dashoffset: 326.73;
+    transition: stroke-dashoffset .3s linear;
+    filter: drop-shadow(0 0 4px rgba(108, 140, 255, .55));
+  }
+  .ring-text {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center;
+  }
+  .timer { font-variant-numeric: tabular-nums; font-size: clamp(1.4rem, 4.6vmin, 3.4rem); font-weight: 800; letter-spacing: -.02em; line-height: 1; }
+  .timer-caption { color: var(--muted); font-size: clamp(.65rem, 1.5vmin, .95rem); margin-top: .3rem; text-transform: uppercase; letter-spacing: .08em; }
+
+  .stats { flex: 1; min-width: 15rem; display: flex; flex-direction: column; gap: .7rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .chip {
+    display: inline-flex; align-items: center; gap: .45rem;
+    padding: .4rem .85rem;
+    border-radius: 999px;
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
+    font-size: clamp(.85rem, 2vmin, 1.25rem);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .chip b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .chip i { width: .65em; height: .65em; border-radius: 50%; display: inline-block; }
+  .chip.g i { background: var(--green); box-shadow: 0 0 .5em var(--green); }
+  .chip.y i { background: var(--yellow); box-shadow: 0 0 .5em var(--yellow); }
+  .chip.r i { background: var(--red); box-shadow: 0 0 .5em var(--red); }
+  .statbar { display: flex; height: .55rem; border-radius: 999px; overflow: hidden; background: var(--soft); }
+  .statbar span { display: block; height: 100%; }
+  .statbar .g { background: linear-gradient(90deg, #22b552, var(--green)); }
+  .statbar .y { background: linear-gradient(90deg, #f0b400, var(--yellow)); }
+  .statbar .r { background: linear-gradient(90deg, #e5251b, #ff6a3d); }
+  .stat-empty { color: var(--muted); font-size: clamp(.85rem, 1.9vmin, 1.1rem); margin: 0; }
+
+  .demo-slider {
+    display: flex; align-items: center; gap: .9rem; flex-wrap: wrap;
+    margin: 0 .75rem .5rem; padding: .6rem 1rem;
+    border-radius: 1rem;
+    background: var(--glass);
+    border: 1px dashed var(--glass-line);
+  }
+  .demo-slider[hidden] { display: none; }
+  .demo-slider input { flex: 1; min-width: 10rem; accent-color: var(--accent); }
+  .footer-note { color: var(--muted); font-size: .8rem; text-align: center; padding: .2rem 1rem .8rem; transition: opacity .5s; }
+  .footer-note::before { content: '🔒 '; }
+  body.idle .footer-note { opacity: 0; }
+
+  /* Mit Container-Queries: Ampel exakt an die Höhe der Bühne anpassen (Kopfzeile, Testleiste usw. abgezogen) */
+  @supports (height: 1cqh) {
+    main { container-type: size; }
+    .stage { --lamp: min(calc((100cqh - 2 * clamp(1rem, 3vmin, 3rem)) / 3.8), 26vw); }
+  }
+  @media (orientation: portrait), (max-width: 760px) {
+    .stage { --lamp: min(calc((100dvh - 14rem) / 8), 22vw); }
+    .stage { grid-template-columns: 1fr; justify-items: center; align-content: center; }
+    .info { width: 100%; align-items: center; text-align: center; }
+    .group-chip { align-self: center; }
+    .meter { width: 100%; }
+    .facts { justify-content: center; }
+    .chips { justify-content: center; }
+  }
+  @supports (height: 1cqh) {
+    @media (orientation: portrait), (max-width: 760px) {
+      .stage { --lamp: min(calc(100cqh / 8.6), 22vw); }
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .aura, .socket.on.lamp-red, body.quake .stage, .state-label.pop, body.fx[data-state="2"] .state-label { animation: none !important; }
+    .leds i, .ring .prog { transition: none; }
+  }
+
+  /* ================================================================
+     Einstellungen
+     ================================================================ */
+  dialog {
+    width: min(48rem, calc(100vw - 1.5rem));
+    max-height: calc(100dvh - 1.5rem);
+    padding: 0;
+    border: 1px solid var(--glass-line);
+    border-radius: 1.4rem;
+    background: var(--glass-strong);
+    color: var(--text);
+    box-shadow: 0 2rem 6rem rgba(0,0,0,.55);
+  }
+  dialog[open] { animation: dlg-in .28s cubic-bezier(.2, .9, .3, 1.1); }
+  @keyframes dlg-in { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+  dialog::backdrop { background: rgba(4, 6, 10, .62); }
+  .dlg-head {
+    position: sticky; top: 0; z-index: 3;
+    display: flex; align-items: center; gap: .75rem;
+    padding: 1rem 1.3rem;
+    background: var(--glass-strong);
+    border-bottom: 1px solid var(--glass-line);
+  }
+  .dlg-head h2 { margin: 0; font-size: 1.25rem; flex: 1; letter-spacing: -.01em; }
+  .preview {
+    position: sticky; top: 4.1rem; z-index: 2;
+    padding: .8rem 1.3rem .6rem;
+    background: var(--glass-strong);
+    border-bottom: 1px solid var(--glass-line);
+  }
+  .preview-row { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+  .preview-row .meter { flex: 1; min-width: 11rem; }
+  .preview-row .leds { height: 1.3rem; padding: 3px; gap: 2px; border-radius: .6rem; }
+  .preview-row .ticks { height: 1.2rem; font-size: .72rem; }
+  .preview-level {
+    font-variant-numeric: tabular-nums; min-width: 3.2rem; text-align: center; font-weight: 800; font-size: 1.2rem;
+    padding: .25rem .5rem; border-radius: .6rem; background: var(--soft);
+  }
+  .dlg-body { padding: .2rem 1.3rem 1.4rem; }
+  fieldset {
+    border: 1px solid var(--glass-line);
+    border-radius: 1.1rem;
+    margin: 1rem 0 0;
+    padding: .8rem 1.1rem 1.1rem;
+    background: var(--soft);
+  }
+  legend { font-weight: 800; padding: 0 .5rem; letter-spacing: -.01em; }
+  .row { display: grid; grid-template-columns: 12.5rem minmax(0, 1fr) 4.8rem; align-items: center; gap: .4rem .9rem; margin-top: .75rem; }
+  .row.two { grid-template-columns: 12.5rem minmax(0, 1fr); }
+  .row output { font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); }
+  .row input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .field {
+    width: 100%;
+    padding: .55rem .8rem;
+    border-radius: .7rem;
+    border: 1px solid var(--glass-line);
+    background: var(--soft);
+  }
+  .field:focus { border-color: var(--accent); }
+  select.field { appearance: none; -webkit-appearance: none; padding-right: 2.2rem; background: var(--soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%2397a3b4'%3E%3Cpath d='M5.5 7.5 10 12l4.5-4.5'/%3E%3C/svg%3E") no-repeat right .7rem center / 1rem; }
+  select.field option { background: #1a1e25; color: #eef2f7; }
+  body.light:not(.hot) select.field option { background: #fff; color: #141821; }
+  input[type="number"].field { max-width: 8rem; }
+  .help { color: var(--muted); font-size: .86rem; margin: .45rem 0 0; line-height: 1.45; }
+  .help.warn { color: var(--red-text); }
+  .btnrow { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .8rem; }
+  .swatch { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; margin-right: .4rem; vertical-align: -.03rem; }
+  .swatch.g { background: var(--green); box-shadow: 0 0 .4rem var(--green); }
+  .swatch.y { background: var(--yellow); box-shadow: 0 0 .4rem var(--yellow); }
+  .swatch.r { background: var(--red); box-shadow: 0 0 .4rem var(--red); }
+
+  /* Kippschalter */
+  .switch { display: flex; align-items: center; gap: .75rem; margin-top: .75rem; cursor: pointer; }
+  .switch input {
+    appearance: none; -webkit-appearance: none;
+    flex: none;
+    position: relative;
+    width: 2.7rem; height: 1.55rem;
+    margin: 0;
+    border-radius: 999px;
+    background: var(--toggle-off);
+    cursor: pointer;
+    transition: background-color .2s;
+  }
+  .switch input::after {
+    content: '';
+    position: absolute; top: .2rem; left: .2rem;
+    width: 1.15rem; height: 1.15rem;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,.35);
+    transition: transform .2s cubic-bezier(.3, 1.4, .5, 1);
+  }
+  .switch input:checked { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  .switch input:checked::after { transform: translateX(1.15rem); }
+
+  @media (max-width: 640px) {
+    .row, .row.two { grid-template-columns: 1fr auto; }
+    .row > label { grid-column: 1 / -1; }
+    .row.two > :not(label) { grid-column: 1 / -1; }
+    .preview { top: 3.9rem; }
+  }
+</style>
+</head>
+<body data-state="-1" class="fx">
+
+<div class="backdrop" aria-hidden="true">
+  <div class="aura a-idle"></div>
+  <div class="aura a-green"></div>
+  <div class="aura a-yellow"></div>
+  <div class="aura a-red"></div>
+  <div class="inferno"></div>
+  <canvas id="fire"></canvas>
+  <div class="vignette"></div>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6c8cff"/>
+      <stop offset="1" stop-color="#c06cff"/>
+    </linearGradient>
+  </defs>
+</svg>
+
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 64" aria-hidden="true"><rect width="32" height="64" rx="10" fill="#1d2127"/><circle cx="16" cy="13" r="8" fill="#ff3b30"/><circle cx="16" cy="32" r="8" fill="#ffc800"/><circle cx="16" cy="51" r="8" fill="#2fd160"/></svg>
+    <span>Lautstärkeampel</span>
+  </div>
+  <label for="groupSelect" class="sr-only">Lerngruppe</label>
+  <select id="groupSelect" class="select" title="Lerngruppe wählen"></select>
+  <button id="startBtn" class="btn primary" type="button" title="Start/Pause (Leertaste)">
+    <svg class="i-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>
+    <svg class="i-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4.5" height="14" rx="1.2"/><rect x="13.5" y="5" width="4.5" height="14" rx="1.2"/></svg>
+    <span id="startText">Start</span>
+  </button>
+  <button id="resetBtn" class="btn" type="button" title="Zeit und Auswertung zurücksetzen">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+    <span class="lbl">Neu beginnen</span>
+  </button>
+  <button id="settingsBtn" class="btn" type="button" title="Einstellungen (E)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+    <span class="lbl">Einstellungen</span>
+  </button>
+  <button id="fullscreenBtn" class="btn" type="button" title="Vollbild (F)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    <span class="lbl" id="fsText">Vollbild</span>
+  </button>
+</header>
+
+<div id="notice" class="notice" role="alert" hidden>
+  <p id="noticeText"></p>
+  <button id="noticeClose" type="button" aria-label="Hinweis schließen">✕</button>
+</div>
+
+<main>
+  <section class="stage" aria-label="Ampelanzeige">
+    <div id="light" class="signal" role="img" aria-label="Ampel aus">
+      <div class="socket lamp-red" data-lamp="2">
+        <div class="glow"></div>
+        <div class="lens"><svg class="face" viewBox="0 0 100 100" aria-hidden="true"><circle cx="33" cy="38" r="7"/><circle cx="67" cy="38" r="7"/><path d="M28 76 Q50 56 72 76"/></svg></div>
+      </div>
+      <div class="socket lamp-yellow" data-lamp="1">
+        <div class="glow"></div>
+        <div class="lens"><svg class="face" viewBox="0 0 100 100" aria-hidden="true"><circle cx="33" cy="38" r="7"/><circle cx="67" cy="38" r="7"/><path d="M30 68 L70 68"/></svg></div>
+      </div>
+      <div class="socket lamp-green" data-lamp="0">
+        <div class="glow"></div>
+        <div class="lens"><svg class="face" viewBox="0 0 100 100" aria-hidden="true"><circle cx="33" cy="38" r="7"/><circle cx="67" cy="38" r="7"/><path d="M28 62 Q50 84 72 62"/></svg></div>
+      </div>
+    </div>
+
+    <div class="info">
+      <p id="groupName" class="group-chip"></p>
+      <p id="stateLabel" class="state-label" aria-live="polite"></p>
+
+      <div id="meterWrap" class="meter" aria-hidden="true">
+        <div class="leds" id="mainLeds"></div>
+        <div class="ticks"><span class="t-l">leise</span><span class="t-y">Gelb</span><span class="t-r">Rot</span><span class="t-h">laut</span></div>
+      </div>
+
+      <div class="facts">
+        <div id="timerWrap" class="ring">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="track" cx="60" cy="60" r="52"/>
+            <circle id="ringProg" class="prog" cx="60" cy="60" r="52"/>
+          </svg>
+          <div class="ring-text">
+            <div id="timer" class="timer">0:00</div>
+            <div id="timerCaption" class="timer-caption">Laufzeit</div>
+          </div>
+        </div>
+        <div id="statsWrap" class="stats">
+          <div class="chips" id="chips">
+            <span class="chip g"><i></i><b id="pG">0 %</b> Grün</span>
+            <span class="chip y"><i></i><b id="pY">0 %</b> Gelb</span>
+            <span class="chip r"><i></i><b id="pR">0 %</b> Rot</span>
+            <span class="chip">🔥 <b id="redCount">0×</b> zu laut</span>
+          </div>
+          <div class="statbar" aria-hidden="true"><span class="g"></span><span class="y"></span><span class="r"></span></div>
+          <p id="statEmpty" class="stat-empty">Die Auswertung startet mit der Arbeitsphase.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="demoBar" class="demo-slider" hidden>
+  <label for="demoLevel"><strong>Testmodus:</strong> simulierte Lautstärke</label>
+  <input id="demoLevel" type="range" min="0" max="100" value="20" autocomplete="off">
+</div>
+<div class="footer-note">Es wird nichts aufgenommen oder übertragen – die Lautstärke wird nur hier im Browser berechnet.</div>
+
+<!-- ================= Einstellungen ================= -->
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="dlg-head">
+    <h2 id="settingsTitle">Einstellungen</h2>
+    <button id="closeSettings" type="button" class="btn primary">Fertig</button>
+  </div>
+  <div id="dlgNotice" class="notice dlg" role="alert" hidden><p id="dlgNoticeText"></p></div>
+
+  <div class="preview">
+    <div class="preview-row">
+      <button id="micTestBtn" type="button" class="btn">Mikrofon testen</button>
+      <div class="meter" id="previewWrap" aria-hidden="true">
+        <div class="leds" id="previewLeds"></div>
+        <div class="ticks"><span class="t-y">Gelb</span><span class="t-r">Rot</span></div>
+      </div>
+      <span id="previewLevel" class="preview-level" aria-live="off">–</span>
+    </div>
+    <p class="help">Live-Anzeige zum Einstellen: Klasse in der gewünschten Lautstärke arbeiten lassen und die Grenzen anpassen.</p>
+  </div>
+
+  <div class="dlg-body">
+    <p id="storageWarn" class="help warn" hidden>Achtung: Dieser Browser speichert die Einstellungen nicht dauerhaft (z. B. privater Modus). Bitte mit „Lerngruppen exportieren“ sichern.</p>
+
+    <fieldset>
+      <legend>Lerngruppe</legend>
+      <div class="row two">
+        <label for="f-name">Name</label>
+        <input id="f-name" class="field" type="text" maxlength="40" data-key="name" autocomplete="off">
+      </div>
+      <div class="btnrow">
+        <button id="newGroupBtn" type="button" class="btn">+ Neue Lerngruppe</button>
+        <button id="dupGroupBtn" type="button" class="btn">Duplizieren</button>
+        <button id="delGroupBtn" type="button" class="btn danger">Löschen</button>
+      </div>
+      <p class="help">Jede Lerngruppe hat eigene Grenzen, Texte und Anzeigeoptionen. Gespeichert wird nur in diesem Browser.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Ampelgrenzen</legend>
+      <div class="row">
+        <label for="f-yellow"><span class="swatch y"></span>Gelb ab</label>
+        <input id="f-yellow" type="range" min="1" max="99" step="1" data-key="yellow">
+        <output for="f-yellow" data-out="yellow"></output>
+      </div>
+      <div class="row">
+        <label for="f-red"><span class="swatch r"></span>Rot ab</label>
+        <input id="f-red" type="range" min="2" max="100" step="1" data-key="red">
+        <output for="f-red" data-out="red"></output>
+      </div>
+      <div class="btnrow">
+        <button id="takeYellowBtn" type="button" class="btn">Aktuellen Pegel als Gelb-Grenze</button>
+        <button id="takeRedBtn" type="button" class="btn">Aktuellen Pegel als Rot-Grenze</button>
+      </div>
+      <p class="help">Skala 0–100 (relativ, keine Dezibel). Tipp: „Mikrofon testen“, die Klasse in „gerade noch okay“ arbeiten lassen und den aktuellen Pegel übernehmen.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Mikrofon</legend>
+      <div class="row two">
+        <label for="f-device">Eingang</label>
+        <select id="f-device" class="field" data-global="deviceId"><option value="">Standardmikrofon</option></select>
+      </div>
+      <div class="row">
+        <label for="f-span">Empfindlichkeit</label>
+        <input id="f-span" type="range" min="-70" max="-15" step="1" data-key="spanDb" data-invert="1">
+        <output for="f-span" data-out="spanDb"></output>
+      </div>
+      <div class="row">
+        <label for="f-floor">Grundrauschen</label>
+        <input id="f-floor" type="range" min="-100" max="-20" step="1" data-key="floorDb">
+        <output for="f-floor" data-out="floorDb"></output>
+      </div>
+      <div class="btnrow">
+        <button id="calibrateBtn" type="button" class="btn">Ruhe messen (3 s)</button>
+      </div>
+      <p class="help">„Ruhe messen“: Alle sind kurz still – der gemessene Raumpegel wird zum Nullpunkt der Skala. Höhere Empfindlichkeit lässt die Anzeige schneller steigen. Das Gerät am besten immer an dieselbe Stelle im Raum legen.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Verhalten</legend>
+      <div class="row">
+        <label for="f-smoothing">Glättung</label>
+        <input id="f-smoothing" type="range" min="0" max="3" step="0.1" data-key="smoothing">
+        <output for="f-smoothing" data-out="smoothing"></output>
+      </div>
+      <div class="row">
+        <label for="f-yellowDelay">Gelb erst nach</label>
+        <input id="f-yellowDelay" type="range" min="0" max="10" step="0.5" data-key="yellowDelay">
+        <output for="f-yellowDelay" data-out="yellowDelay"></output>
+      </div>
+      <div class="row">
+        <label for="f-redDelay">Rot erst nach</label>
+        <input id="f-redDelay" type="range" min="0" max="15" step="0.5" data-key="redDelay">
+        <output for="f-redDelay" data-out="redDelay"></output>
+      </div>
+      <div class="row">
+        <label for="f-downDelay">Zurückschalten nach</label>
+        <input id="f-downDelay" type="range" min="0" max="15" step="0.5" data-key="downDelay">
+        <output for="f-downDelay" data-out="downDelay"></output>
+      </div>
+      <p class="help">Die Verzögerungen sorgen dafür, dass ein kurzer Lacher oder ein umfallendes Mäppchen die Ampel nicht sofort umspringen lässt.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Texte</legend>
+      <div class="row two">
+        <label for="f-lg"><span class="swatch g"></span>Grün</label>
+        <input id="f-lg" class="field" type="text" maxlength="60" data-key="labels.green" autocomplete="off">
+      </div>
+      <div class="row two">
+        <label for="f-ly"><span class="swatch y"></span>Gelb</label>
+        <input id="f-ly" class="field" type="text" maxlength="60" data-key="labels.yellow" autocomplete="off">
+      </div>
+      <div class="row two">
+        <label for="f-lr"><span class="swatch r"></span>Rot</label>
+        <input id="f-lr" class="field" type="text" maxlength="60" data-key="labels.red" autocomplete="off">
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Arbeitsphase</legend>
+      <div class="row two">
+        <label for="f-timer">Dauer in Minuten</label>
+        <input id="f-timer" class="field" type="number" min="0" max="180" step="1" inputmode="numeric" data-key="timerMin">
+      </div>
+      <p class="help">0 = ohne Zeitvorgabe (die Laufzeit wird hochgezählt). Mit Zeitvorgabe läuft ein Countdown; bei 0:00 pausiert die Ampel automatisch. Übernommen wird der Wert mit Enter oder beim Verlassen des Feldes.</p>
+      <label class="switch"><input type="checkbox" data-key="timerSound"> Gong am Ende der Arbeitsphase</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Anzeige und Ton</legend>
+      <label class="switch"><input type="checkbox" data-key="fireFx"> Höllenfeuer-Effekt, wenn es zu laut wird</label>
+      <label class="switch"><input type="checkbox" data-key="showBar"> Pegelanzeige</label>
+      <label class="switch"><input type="checkbox" data-key="showTimer"> Zeit</label>
+      <label class="switch"><input type="checkbox" data-key="showStats"> Auswertung (Anteile Grün/Gelb/Rot)</label>
+      <label class="switch"><input type="checkbox" data-key="showFaces"> Gesichter in der Ampel (für Jüngere)</label>
+      <label class="switch"><input type="checkbox" data-key="sound"> Hinweiston, wenn die Ampel auf Rot springt</label>
+      <div class="row">
+        <label for="f-vol">Lautstärke der Töne</label>
+        <input id="f-vol" type="range" min="0" max="1" step="0.05" data-key="soundVolume">
+        <output for="f-vol" data-out="soundVolume"></output>
+      </div>
+      <div class="btnrow"><button id="testSoundBtn" type="button" class="btn">Ton anhören</button></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Allgemein (für alle Lerngruppen)</legend>
+      <div class="row two">
+        <label for="f-theme">Farbschema</label>
+        <select id="f-theme" class="field" data-global="theme">
+          <option value="dark">Dunkel (gut für Beamer)</option>
+          <option value="light">Hell</option>
+        </select>
+      </div>
+      <label class="switch"><input type="checkbox" data-global="demo"> Testmodus ohne Mikrofon (Lautstärke per Schieberegler)</label>
+      <div class="btnrow">
+        <button id="exportBtn" type="button" class="btn">Lerngruppen exportieren</button>
+        <button id="importBtn" type="button" class="btn">Lerngruppen importieren</button>
+        <input id="importFile" type="file" accept="application/json,.json" hidden>
+      </div>
+      <p class="help">Mit Export/Import lassen sich die Einstellungen auf ein anderes Gerät (z. B. den Klassenraum-PC) übertragen.</p>
+      <p class="help">Tastatur: Leertaste = Start/Pause, F = Vollbild, E = Einstellungen.</p>
+    </fieldset>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  'use strict';
+
+  // ------------------------------------------------------------------
+  // Konstanten & Hilfsfunktionen
+  // ------------------------------------------------------------------
+  const STORAGE_KEY = 'lautstaerkeampel.v1';
+  const FILE_MARKER = 'lautstaerkeampel';
+  const TICK_MS = 50;
+  const HYST = 3;               // Hysterese in Skalenpunkten beim Zurückschalten
+  const RED_CHIME_COOLDOWN = 15000;
+  const IDLE_MS = 3000;
+  const LED_COUNT = 40;
+  const RING_LEN = 2 * Math.PI * 52; // Umfang des Zeitrings (r = 52)
+  const STATE_NAMES = ['Grün', 'Gelb', 'Rot'];
+
+  const DEFAULT_GROUP = Object.freeze({
+    name: 'Meine Klasse',
+    yellow: 45,
+    red: 70,
+    floorDb: -60,
+    spanDb: 40,
+    smoothing: 0.6,
+    yellowDelay: 1,
+    redDelay: 2,
+    downDelay: 3,
+    labels: Object.freeze({ green: 'Gute Arbeitslautstärke', yellow: 'Etwas leiser, bitte', red: 'Zu laut!' }),
+    fireFx: true,
+    showBar: true,
+    showTimer: true,
+    showStats: true,
+    showFaces: false,
+    sound: false,
+    soundVolume: 0.4,
+    timerMin: 0,
+    timerSound: true,
+  });
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const num = (v, d) => { const n = typeof v === 'string' && v.trim() === '' ? NaN : Number(v); return Number.isFinite(n) ? n : d; };
+  const str = (v, d, max) => (typeof v === 'string' ? v.slice(0, max) : d);
+  const bool = (v, d) => (typeof v === 'boolean' ? v : d);
+  const fmtNum = (v, digits = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: digits });
+  const uid = () => {
+    try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) { /* unsicherer Kontext */ }
+    return 'g' + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36);
+  };
+  const fmtTime = (sec) => {
+    sec = Math.max(0, Math.floor(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+  };
+  const sensitivityPct = (spanDb) => Math.round(((70 - spanDb) / 55) * 100);
+
+  function normalizeGroup(src) {
+    const s = src && typeof src === 'object' ? src : {};
+    const d = DEFAULT_GROUP;
+    const l = s.labels && typeof s.labels === 'object' ? s.labels : {};
+    const g = {
+      id: typeof s.id === 'string' && s.id ? s.id.slice(0, 64) : uid(),
+      name: (str(s.name, d.name, 40).trim()) || d.name,
+      yellow: Math.round(clamp(num(s.yellow, d.yellow), 1, 99)),
+      red: Math.round(clamp(num(s.red, d.red), 2, 100)),
+      floorDb: Math.round(clamp(num(s.floorDb, d.floorDb), -100, -20)),
+      spanDb: Math.round(clamp(num(s.spanDb, d.spanDb), 15, 70)),
+      smoothing: clamp(num(s.smoothing, d.smoothing), 0, 3),
+      yellowDelay: clamp(num(s.yellowDelay, d.yellowDelay), 0, 10),
+      redDelay: clamp(num(s.redDelay, d.redDelay), 0, 15),
+      downDelay: clamp(num(s.downDelay, d.downDelay), 0, 15),
+      labels: {
+        green: str(l.green, d.labels.green, 60),
+        yellow: str(l.yellow, d.labels.yellow, 60),
+        red: str(l.red, d.labels.red, 60),
+      },
+      fireFx: bool(s.fireFx, d.fireFx),
+      showBar: bool(s.showBar, d.showBar),
+      showTimer: bool(s.showTimer, d.showTimer),
+      showStats: bool(s.showStats, d.showStats),
+      showFaces: bool(s.showFaces, d.showFaces),
+      sound: bool(s.sound, d.sound),
+      soundVolume: clamp(num(s.soundVolume, d.soundVolume), 0, 1),
+      timerMin: Math.round(clamp(num(s.timerMin, d.timerMin), 0, 180)),
+      timerSound: bool(s.timerSound, d.timerSound),
+    };
+    if (g.red <= g.yellow) g.red = Math.min(100, g.yellow + 1);
+    return g;
+  }
+
+  // ------------------------------------------------------------------
+  // Persistenz
+  // ------------------------------------------------------------------
+  let storageBroken = false;
+  const deletedIds = new Set();
+
+  function readStored() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) { return null; }
+  }
+
+  function loadApp() {
+    const raw = readStored();
+    const a = raw && typeof raw === 'object' ? raw : {};
+    const groups = Array.isArray(a.groups) ? a.groups.map(normalizeGroup) : [];
+    const seen = new Set();
+    for (const g of groups) { if (seen.has(g.id)) g.id = uid(); seen.add(g.id); }
+    if (!groups.length) groups.push(normalizeGroup({ id: uid() }));
+    const app = {
+      version: 1,
+      groups,
+      activeId: typeof a.activeId === 'string' ? a.activeId : groups[0].id,
+      theme: a.theme === 'light' ? 'light' : 'dark',
+      deviceId: typeof a.deviceId === 'string' ? a.deviceId : '',
+      demo: bool(a.demo, false),
+    };
+    if (!groups.some((g) => g.id === app.activeId)) app.activeId = groups[0].id;
+    return app;
+  }
+
+  // Lerngruppen, die dieser Tab seit dem letzten Abgleich selbst geändert/angelegt hat
+  const dirtyIds = new Set();
+  const markDirty = (id) => { if (id) dirtyIds.add(id); };
+
+  // Ein anderer Tab hat gespeichert, während hier eine Phase lief / der Dialog offen war:
+  // gespeicherten Stand übernehmen, nur die hier geänderten Gruppen behalten.
+  function mergeStored() {
+    rt.pendingSync = false;
+    const raw = readStored();
+    if (!raw || !Array.isArray(raw.groups)) { dirtyIds.clear(); return; }
+    const local = new Map(app.groups.map((g) => [g.id, g]));
+    const merged = [];
+    const seen = new Set();
+    for (const sg of raw.groups) {
+      const g = normalizeGroup(sg);
+      if (seen.has(g.id) || deletedIds.has(g.id)) continue;
+      seen.add(g.id);
+      merged.push(dirtyIds.has(g.id) && local.has(g.id) ? local.get(g.id) : g);
+    }
+    for (const g of app.groups) if (!seen.has(g.id) && dirtyIds.has(g.id)) merged.push(g); // hier neu angelegt
+    if (!merged.length) merged.push(normalizeGroup({ id: uid() }));
+    app.groups.splice(0, app.groups.length, ...merged);
+    dirtyIds.clear();
+    if (!app.groups.some((g) => g.id === app.activeId)) {
+      app.activeId = app.groups[0].id;
+      if (rt.running) pausePhase();
+      resetSession();
+      resetMeasurement();
+    }
+    renderGroupSelect();
+    fillForm();
+  }
+
+  function saveApp() {
+    if (rt.pendingSync) mergeStored();
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(app));
+    } catch (e) {
+      if (!storageBroken) {
+        storageBroken = true;
+        $('#storageWarn').hidden = false;
+        showNotice('Hinweis: Einstellungen können in diesem Browser nicht dauerhaft gespeichert werden (z. B. privater Modus). Bitte bei Bedarf „Lerngruppen exportieren“ nutzen.', 'storage');
+      }
+    }
+  }
+
+  const app = loadApp();
+  const activeGroup = () => app.groups.find((g) => g.id === app.activeId) || app.groups[0];
+
+  // ------------------------------------------------------------------
+  // Laufzeitzustand
+  // ------------------------------------------------------------------
+  const rt = {
+    running: false,       // Arbeitsphase läuft (Zeit + Auswertung zählen)
+    ctx: null, sink: null, stream: null, source: null, analyser: null, buf: null, byteBuf: null,
+    micPromise: null,
+    level: 0, rawLevel: 0, db: -100,
+    peak: 0, peakHold: 0,
+    heat: 0,
+    state: -1,            // -1 = aus, 0 grün, 1 gelb, 2 rot
+    tY: 0, tR: 0, tDown: 0,
+    timeIn: [0, 0, 0], redCount: 0, elapsed: 0, timerDone: false,
+    muteUntil: 0, lastRedChime: -Infinity,
+    last: performance.now(),
+    demoLevel: 20,
+    wakeLock: null,
+    calib: null,          // { until, samples: [] }
+    idleTimer: null,
+    pendingSync: false,
+    startToken: 0,
+    micToken: 0,
+  };
+
+  const isMeasuring = () => app.demo || !!rt.analyser;
+  const settingsOpen = () => $('#settings').open;
+
+  // ------------------------------------------------------------------
+  // Audio
+  // ------------------------------------------------------------------
+  function ensureCtx() {
+    if (!rt.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      rt.ctx = new AC();
+      // Analyser über stummen Ausgang anbinden – manche Browser verarbeiten sonst nicht.
+      rt.sink = rt.ctx.createGain();
+      rt.sink.gain.value = 0;
+      rt.sink.connect(rt.ctx.destination);
+    }
+    if (rt.ctx.state === 'suspended' || rt.ctx.state === 'interrupted') rt.ctx.resume().catch(() => {});
+    return rt.ctx;
+  }
+
+  function micErrorText(e) {
+    const name = e && e.name;
+    if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+      return 'Kein Zugriff auf das Mikrofon. Bitte den Zugriff in der Adressleiste bzw. in den Browser-Einstellungen erlauben und erneut auf „Start“ drücken.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'Es wurde kein Mikrofon gefunden. Bitte ein Mikrofon anschließen.';
+    if (name === 'NotReadableError' || name === 'TrackStartError') return 'Das Mikrofon wird gerade von einem anderen Programm verwendet (z. B. Videokonferenz). Bitte dort beenden und erneut versuchen.';
+    return 'Das Mikrofon konnte nicht gestartet werden' + (e && e.message ? ` (${e.message})` : '') + '.';
+  }
+
+  async function startMic() {
+    if (app.demo) { hideNotice('mic'); return true; }
+    if (rt.analyser) return true;
+    // Einen laufenden Start nur wiederverwenden, wenn er nicht inzwischen verworfen wurde
+    if (rt.micPromise && rt.micToken === rt.startToken) return rt.micPromise;
+    const token = ++rt.startToken;
+    rt.micToken = token;
+    const p = (async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showNotice(window.isSecureContext
+          ? 'Dieser Browser unterstützt keinen Mikrofonzugriff. Bitte einen aktuellen Browser (Chrome, Edge, Firefox, Safari) verwenden.'
+          : 'Mikrofonzugriff ist nur über eine sichere Verbindung möglich (https:// oder localhost). Bitte die Seite entsprechend aufrufen.', 'mic');
+        return false;
+      }
+      if (!ensureCtx()) { showNotice('Dieser Browser unterstützt die Web-Audio-Schnittstelle nicht.', 'mic'); return false; }
+      const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+      if (app.deviceId) audio.deviceId = { exact: app.deviceId };
+      // Falls der Browser nachfragt und niemand antwortet: Hinweis statt stiller Wartezeit
+      const askTimer = setTimeout(() => {
+        if (token === rt.startToken && !rt.analyser) {
+          showNotice('Bitte den Mikrofonzugriff im Browser erlauben (ggf. auf das Mikrofon-Symbol in der Adressleiste klicken).' +
+            (startBusy && !rt.running ? ' Ein Klick auf „Abbrechen“ bricht den Start ab.' : ''), 'mic');
+        }
+      }, 900);
+      let stream;
+      let fellBack = false;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio });
+      } catch (e) {
+        if (app.deviceId && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) {
+          // Gespeicherte Wahl behalten (beim nächsten Start wieder versuchen), jetzt das Standardmikrofon nehmen
+          delete audio.deviceId;
+          try { stream = await navigator.mediaDevices.getUserMedia({ audio }); }
+          catch (e2) { clearTimeout(askTimer); if (token === rt.startToken) showNotice(micErrorText(e2), 'mic'); return false; }
+          fellBack = true;
+        } else {
+          clearTimeout(askTimer);
+          if (token === rt.startToken) showNotice(micErrorText(e), 'mic');
+          return false;
+        }
+      }
+      clearTimeout(askTimer);
+      // In der Zwischenzeit abgebrochen (Pause, Testmodus, Dialog zu, Gerätewechsel …)?
+      if (token !== rt.startToken) { stream.getTracks().forEach((t) => t.stop()); return false; }
+      const ctx = ensureCtx();
+      if (ctx.state !== 'running') { try { await ctx.resume(); } catch (e) { /* ignorieren */ } }
+      if (token !== rt.startToken) { stream.getTracks().forEach((t) => t.stop()); return false; }
+      rt.stream = stream;
+      rt.source = ctx.createMediaStreamSource(stream);
+      rt.analyser = ctx.createAnalyser();
+      rt.analyser.fftSize = 2048;
+      rt.analyser.smoothingTimeConstant = 0;
+      rt.source.connect(rt.analyser);
+      rt.analyser.connect(rt.sink);
+      rt.buf = new Float32Array(rt.analyser.fftSize);
+      rt.byteBuf = new Uint8Array(rt.analyser.fftSize);
+      const track = stream.getAudioTracks()[0];
+      if (track) {
+        track.addEventListener('ended', () => {
+          if (rt.stream !== stream) return;
+          pausePhase();
+          stopMic();
+          resetMeasurement();
+          showNotice('Die Verbindung zum Mikrofon wurde getrennt.', 'mic');
+        });
+      }
+      if (fellBack) showNotice('Das gespeicherte Mikrofon ist nicht verfügbar – gemessen wird jetzt mit dem Standardmikrofon. Grenzen und Ruhepegel passen dann evtl. nicht.', 'micinfo');
+      else hideNotice('mic');
+      refreshDevices();
+      return true;
+    })();
+    rt.micPromise = p;
+    try { return await p; } finally { if (rt.micPromise === p) rt.micPromise = null; }
+  }
+
+  function stopMic() {
+    rt.startToken++;  // laufende Starts verwerfen
+    if (rt.stream) rt.stream.getTracks().forEach((t) => t.stop());
+    try { if (rt.source) rt.source.disconnect(); } catch (e) { /* ignorieren */ }
+    try { if (rt.analyser) rt.analyser.disconnect(); } catch (e) { /* ignorieren */ }
+    rt.stream = rt.source = rt.analyser = null;
+    if (rt.calib) { rt.calib = null; updateCalibButton(); }
+  }
+
+  function readDb() {
+    const a = rt.analyser;
+    const n = a.fftSize;
+    let sum = 0;
+    if (a.getFloatTimeDomainData) {
+      a.getFloatTimeDomainData(rt.buf);
+      for (let i = 0; i < n; i++) { const v = rt.buf[i]; sum += v * v; }
+    } else {
+      a.getByteTimeDomainData(rt.byteBuf);
+      for (let i = 0; i < n; i++) { const v = (rt.byteBuf[i] - 128) / 128; sum += v * v; }
+    }
+    const rms = Math.sqrt(sum / n);
+    return 20 * Math.log10(Math.max(rms, 1e-7));
+  }
+
+  const dbToLevel = (db, g) => clamp(((db - g.floorDb) / g.spanDb) * 100, 0, 100);
+
+  function playTone(kind) {
+    const ctx = ensureCtx();
+    if (!ctx) return;
+    const g = activeGroup();
+    const vol = g.soundVolume;
+    if (vol <= 0) return;
+    const t0 = ctx.currentTime + 0.03;
+    const notes = kind === 'red'
+      ? [[659.25, 0], [523.25, 0.22]]
+      : [[523.25, 0], [659.25, 0.25], [783.99, 0.5]];
+    const out = ctx.createGain();
+    out.gain.value = vol;
+    out.connect(ctx.destination);
+    let end = 0;
+    for (const [f, dly] of notes) {
+      const o = ctx.createOscillator();
+      const env = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      env.gain.setValueAtTime(0.0001, t0 + dly);
+      env.gain.exponentialRampToValueAtTime(0.5, t0 + dly + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + dly + 1.4);
+      o.connect(env);
+      env.connect(out);
+      o.start(t0 + dly);
+      o.stop(t0 + dly + 1.5);
+      end = Math.max(end, dly + 1.5);
+    }
+    setTimeout(() => { try { out.disconnect(); } catch (e) { /* ignorieren */ } }, (end + 0.5) * 1000);
+    // Eigenen Ton nicht als Lärm messen
+    rt.muteUntil = performance.now() + (end + 0.4) * 1000;
+  }
+
+  // ------------------------------------------------------------------
+  // Ampellogik
+  // ------------------------------------------------------------------
+  function resetMeasurement() {
+    rt.level = 0; rt.rawLevel = 0; rt.db = -100;
+    rt.peak = 0; rt.peakHold = 0;
+    rt.tY = rt.tR = rt.tDown = 0;
+    rt.state = -1;
+  }
+
+  function updateState(dt, g) {
+    const L = rt.level;
+    if (rt.state < 0) rt.state = L >= g.red ? 2 : L >= g.yellow ? 1 : 0;
+    rt.tY = L >= g.yellow ? rt.tY + dt : 0;
+    rt.tR = L >= g.red ? rt.tR + dt : 0;
+    let s = rt.state;
+    if (s < 2 && rt.tR >= g.redDelay) s = 2;
+    else if (s < 1 && rt.tY >= g.yellowDelay) s = 1;
+
+    if (s === rt.state && s > 0) {
+      const thr = s === 2 ? g.red : g.yellow;
+      rt.tDown = L < thr - HYST ? rt.tDown + dt : 0;
+      if (rt.tDown >= g.downDelay) s = L >= g.yellow ? 1 : 0;
+    } else {
+      rt.tDown = 0;
+    }
+    if (s !== rt.state) {
+      const prev = rt.state;
+      rt.state = s;
+      rt.tDown = 0;
+      if (s === 2 && prev < 2) {
+        if (g.fireFx) quake();
+        if (rt.running) {
+          rt.redCount++;
+          const now = performance.now();
+          if (g.sound && now - rt.lastRedChime > RED_CHIME_COOLDOWN) { rt.lastRedChime = now; playTone('red'); }
+        }
+      }
+    }
+  }
+
+  function heatTarget(g) {
+    if (!g.fireFx || !isMeasuring() || rt.state < 0) return 0;
+    const L = rt.level;
+    if (rt.state === 2) return 0.72 + 0.28 * clamp((L - g.red) / Math.max(1, 100 - g.red), 0, 1);
+    if (rt.state === 1) return 0.05 + 0.17 * clamp((L - g.yellow) / Math.max(1, g.red - g.yellow), 0, 1);
+    return 0;
+  }
+
+  function tick() {
+    const now = performance.now();
+    const wallDt = Math.max(0, (now - rt.last) / 1000);  // echte verstrichene Zeit (auch bei gedrosseltem Tab)
+    const dt = Math.min(wallDt, 1);                       // für Glättung und Ampellogik begrenzt
+    rt.last = now;
+    const g = activeGroup();
+
+    if (isMeasuring()) {
+      let raw;
+      if (app.demo) {
+        raw = rt.demoLevel;
+      } else if (now < rt.muteUntil) {
+        raw = rt.rawLevel; // während eigener Töne: letzten Wert halten
+      } else {
+        rt.db = readDb();
+        raw = dbToLevel(rt.db, g);
+        if (rt.calib) rt.calib.samples.push(rt.db);
+      }
+      rt.rawLevel = raw;
+      const a = g.smoothing <= 0 ? 1 : 1 - Math.exp(-dt / g.smoothing);
+      rt.level += (raw - rt.level) * a;
+
+      // Spitzenwert für die LED-Anzeige
+      if (rt.level >= rt.peak) { rt.peak = rt.level; rt.peakHold = 1.2; }
+      else if (rt.peakHold > 0) rt.peakHold -= dt;
+      else rt.peak = Math.max(rt.level, rt.peak - 30 * dt);
+
+      if (rt.calib && now >= rt.calib.until) finishCalibration();
+
+      updateState(dt, g);
+
+      if (rt.running) {
+        rt.timeIn[rt.state] += wallDt;
+        rt.elapsed += wallDt;
+        if (g.timerMin > 0 && rt.elapsed >= g.timerMin * 60 && !rt.timerDone) {
+          rt.timerDone = true;
+          if (g.timerSound) playTone('end');
+          pausePhase();
+        }
+      }
+    }
+
+    // Hitze weich nachführen (steigt schneller als sie fällt)
+    const target = heatTarget(g);
+    const tau = target > rt.heat ? 0.7 : 1.8;
+    rt.heat += (target - rt.heat) * (1 - Math.exp(-dt / tau));
+    if (target === 0 && rt.heat < 0.003) rt.heat = 0;
+    if (rt.heat > 0) startFire();
+
+    render();
+  }
+
+  // ------------------------------------------------------------------
+  // Höllenfeuer (Canvas-Partikel)
+  // ------------------------------------------------------------------
+  const fire = {
+    canvas: $('#fire'),
+    ctx: null,
+    w: 0, h: 0,
+    flames: [], embers: [],
+    flameAcc: 0, emberAcc: 0,
+    sprites: [],
+    glow: null,
+    running: false,
+    last: 0, time: 0,
+    reduced: window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false },
+  };
+  fire.ctx = fire.canvas.getContext('2d');
+
+  function makeSprites() {
+    // weiß-gelb → gelb → orange → rot → dunkelrot
+    const cols = [[255, 226, 140], [255, 178, 50], [255, 115, 15], [225, 50, 10], [130, 16, 6]];
+    fire.sprites = cols.map(([r, g, b]) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const x = c.getContext('2d');
+      const grd = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grd.addColorStop(0, `rgba(${r},${g},${b},1)`);
+      grd.addColorStop(0.35, `rgba(${r},${g},${b},.55)`);
+      grd.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      x.fillStyle = grd;
+      x.fillRect(0, 0, 64, 64);
+      return c;
+    });
+  }
+
+  function resizeFire() {
+    // Geringe Auflösung genügt (Feuer ist weich) und schont schwache Schulrechner/Beamer
+    const vw = Math.max(1, window.innerWidth), vh = Math.max(1, window.innerHeight);
+    const w = Math.max(1, Math.round(Math.min(vw * 0.5, 640)));
+    const h = Math.max(1, Math.round((w * vh) / vw));
+    if (fire.canvas.width !== w || fire.canvas.height !== h) {
+      fire.canvas.width = w;
+      fire.canvas.height = h;
+    }
+    fire.w = w; fire.h = h;
+    // Glutschein vom Boden einmal vorbereiten, später nur noch mit globalAlpha skalieren
+    const grd = fire.ctx.createLinearGradient(0, h, 0, h * 0.35);
+    grd.addColorStop(0, 'rgba(255,90,10,.55)');
+    grd.addColorStop(0.35, 'rgba(170,20,0,.28)');
+    grd.addColorStop(1, 'rgba(60,0,0,0)');
+    fire.glow = grd;
+  }
+
+  function startFire() {
+    if (fire.running) return;
+    fire.running = true;
+    fire.last = performance.now() - 16;
+    requestAnimationFrame(fireFrame);
+  }
+
+  function spawnFlame(heat) {
+    const { w, h } = fire;
+    const unit = Math.max(w, h) / 100;
+    const x = Math.random() * w;
+    // wandernde „Flammenzungen“: Höhe schwankt entlang der Breite
+    const tongue = 0.55 + 0.45 * Math.sin((x / w) * Math.PI * 7 + fire.time * 1.3) * Math.sin((x / w) * Math.PI * 3 - fire.time * 0.7);
+    const life = 0.7 + Math.random() * 0.9;
+    const height = h * (0.12 + 0.48 * heat) * (0.5 + Math.random() * 0.7) * (0.6 + 0.6 * tongue);
+    fire.flames.push({
+      x, y: h + unit * 2,
+      vx: (Math.random() - 0.5) * unit * 2,
+      vy: -height / life,
+      r: unit * (2 + Math.random() * 3) * (0.65 + 0.5 * heat),
+      life, age: 0,
+      sway: unit * (1 + Math.random() * 3),
+      freq: 2 + Math.random() * 4,
+      ph: Math.random() * 6.28,
+    });
+  }
+
+  function spawnEmber() {
+    const { w, h } = fire;
+    const unit = Math.max(w, h) / 100;
+    fire.embers.push({
+      x: Math.random() * w,
+      y: h * (0.75 + Math.random() * 0.3),
+      vx: (Math.random() - 0.5) * unit * 3,
+      vy: -h * (0.08 + Math.random() * 0.2),
+      r: unit * (0.35 + Math.random() * 0.5),
+      life: 2.5 + Math.random() * 3,
+      age: 0,
+      sway: unit * (2 + Math.random() * 5),
+      freq: 0.8 + Math.random() * 2,
+      ph: Math.random() * 6.28,
+      sprite: Math.random() < 0.5 ? 1 : 2,
+    });
+  }
+
+  function fireFrame(ts) {
+    // Auf Bildschirmen mit 120/144 Hz höchstens ~60 Bilder pro Sekunde zeichnen
+    if (ts - fire.last < 15) { requestAnimationFrame(fireFrame); return; }
+    const dt = clamp((ts - fire.last) / 1000, 0, 0.05);
+    fire.last = ts;
+    fire.time += dt;
+    const heat = rt.heat;
+    const { ctx, w, h } = fire;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, w, h);
+
+    if (heat <= 0 && !fire.flames.length && !fire.embers.length) {
+      fire.running = false;
+      return;
+    }
+
+    // Glutschein vom Boden
+    if (heat > 0) {
+      ctx.globalAlpha = heat;
+      ctx.fillStyle = fire.glow;
+      ctx.fillRect(0, h * 0.35, w, h * 0.65);
+      ctx.globalAlpha = 1;
+    }
+
+    const animate = !fire.reduced.matches;
+    if (animate && heat > 0) {
+      // Flammen erst ab „richtig heiß“, Glutfunken schon bei Gelb
+      // feste Raten (unabhängig von der Bildschirmgröße), gedeckelte Partikelzahl
+      const flameRate = heat < 0.3 ? 0 : ((heat - 0.3) / 0.7) * 460;
+      fire.flameAcc += flameRate * dt;
+      while (fire.flameAcc >= 1) { fire.flameAcc -= 1; if (fire.flames.length < 480) spawnFlame(heat); }
+      fire.emberAcc += heat * 36 * dt;
+      while (fire.emberAcc >= 1) { fire.emberAcc -= 1; if (fire.embers.length < 140) spawnEmber(); }
+    } else {
+      fire.flameAcc = fire.emberAcc = 0;
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    const fade = clamp(heat * 2 + 0.15, 0, 1);
+
+    // Flammen
+    const fl = fire.flames;
+    for (let i = fl.length - 1; i >= 0; i--) {
+      const p = fl[i];
+      p.age += dt;
+      if (p.age >= p.life || !animate) { fl[i] = fl[fl.length - 1]; fl.pop(); continue; }
+      const t = p.age / p.life;
+      p.x += (p.vx + Math.sin(p.age * p.freq + p.ph) * p.sway) * dt;
+      p.y += p.vy * dt;
+      const size = p.r * (1 - t * 0.8);
+      const idx = Math.min(4, Math.floor(t * 5));
+      ctx.globalAlpha = (t < 0.08 ? t / 0.08 : 1) * (1 - t) * 0.5 * fade;
+      // gestreckt nach oben → Flammenzungen statt runder Blasen
+      ctx.drawImage(fire.sprites[idx], p.x - size * 0.75, p.y - size * 1.6, size * 1.5, size * (2.6 + t));
+    }
+
+    // Glutfunken
+    const em = fire.embers;
+    for (let i = em.length - 1; i >= 0; i--) {
+      const p = em[i];
+      p.age += dt;
+      if (p.age >= p.life || !animate) { em[i] = em[em.length - 1]; em.pop(); continue; }
+      const t = p.age / p.life;
+      p.x += (p.vx + Math.sin(p.age * p.freq + p.ph) * p.sway) * dt;
+      p.y += p.vy * dt;
+      const flick = 0.6 + 0.4 * Math.sin(p.age * 18 + p.ph);
+      ctx.globalAlpha = (t < 0.1 ? t / 0.1 : 1) * (1 - t) * flick * fade;
+      const s = p.r * 2.4;
+      ctx.drawImage(fire.sprites[p.sprite], p.x - s, p.y - s, s * 2, s * 2);
+    }
+
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(fireFrame);
+  }
+
+  // ------------------------------------------------------------------
+  // Steuerung
+  // ------------------------------------------------------------------
+  // Kann die bisherige Arbeitsphase fortgesetzt werden (Zeit noch nicht abgelaufen)?
+  function resumable() {
+    const g = activeGroup();
+    return rt.elapsed > 0 && (g.timerMin === 0 || rt.elapsed < g.timerMin * 60);
+  }
+
+  async function startPhase(seq) {
+    ensureCtx();
+    if (rt.elapsed > 0 || rt.timerDone) {
+      // Gleiche Bedingung wie die Anzeige: fortsetzen, solange die Zeitvorgabe nicht erreicht ist, sonst neu beginnen
+      if (resumable()) rt.timerDone = false;
+      else resetSession();
+    }
+    let ok = await startMic();
+    // Während des Starts Mikrofon gewechselt oder Testmodus eingeschaltet? Dann auf den neuen Start warten.
+    while (!ok && seq === startSeq && (app.demo || rt.analyser || rt.micPromise)) {
+      ok = app.demo || !!rt.analyser || (await rt.micPromise);
+    }
+    if (!ok || seq !== startSeq) { render(); return; }
+    rt.running = true;
+    requestWakeLock();
+    armIdle();
+    render();
+  }
+
+  function pausePhase() {
+    rt.running = false;
+    rt.startToken++;
+    releaseWakeLock();
+    if (!settingsOpen() && !app.demo) { stopMic(); resetMeasurement(); }
+    if (rt.pendingSync && !settingsOpen()) applySync();
+    setIdle(false);
+    render();
+  }
+
+  function resetSession() {
+    rt.timeIn = [0, 0, 0];
+    rt.redCount = 0;
+    rt.elapsed = 0;
+    rt.timerDone = false;
+    render();
+  }
+
+  let startBusy = false;
+  let startSeq = 0;
+  let startAt = 0;
+  async function togglePhase() {
+    if (rt.running) { pausePhase(); return; }
+    if (startBusy) {
+      // Versehentlicher Doppelklick bzw. doppelte Leertaste: ignorieren
+      if (performance.now() - startAt < 900) return;
+      // Bewusster zweiter Klick während der Mikrofon-Abfrage: abbrechen
+      startBusy = false;
+      startSeq++;
+      if (!settingsOpen()) stopMic(); else rt.startToken++;
+      hideNotice('mic');
+      render();
+      return;
+    }
+    startBusy = true;
+    startAt = performance.now();
+    const my = ++startSeq;
+    render();
+    try { await startPhase(my); } finally { if (my === startSeq) startBusy = false; render(); }
+  }
+
+  // Lehrkraft bestätigen lassen, bevor eine laufende Auswertung verloren geht
+  function confirmLoseSession(question) {
+    if (!rt.running && rt.elapsed <= 5) return true;
+    return confirm(question || 'Die aktuelle Arbeitsphase (Zeit und Auswertung) wird dabei zurückgesetzt. Fortfahren?');
+  }
+
+  // Bildschirm wachhalten
+  async function requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator && !rt.wakeLock && document.visibilityState === 'visible') {
+        const lock = await navigator.wakeLock.request('screen');
+        rt.wakeLock = lock;
+        lock.addEventListener('release', () => { if (rt.wakeLock === lock) rt.wakeLock = null; });
+        if (!rt.running) releaseWakeLock();
+      }
+    } catch (e) { /* nicht unterstützt oder verweigert */ }
+  }
+  function releaseWakeLock() {
+    if (rt.wakeLock) { rt.wakeLock.release().catch(() => {}); rt.wakeLock = null; }
+  }
+
+  // Kopfzeile ausblenden, wenn die Ampel läuft und niemand die Maus bewegt
+  function setIdle(on) { document.body.classList.toggle('idle', on); }
+  function armIdle() {
+    clearTimeout(rt.idleTimer);
+    setIdle(false);
+    if (rt.running) {
+      rt.idleTimer = setTimeout(() => { if (rt.running && !settingsOpen()) setIdle(true); }, IDLE_MS);
+    }
+  }
+
+  let quakeTimer = null;
+  function quake() {
+    if (fire.reduced.matches) return;
+    document.body.classList.remove('quake');
+    void document.body.offsetWidth; // Animation neu starten
+    document.body.classList.add('quake');
+    clearTimeout(quakeTimer);
+    quakeTimer = setTimeout(() => document.body.classList.remove('quake'), 650);
+  }
+
+  // ------------------------------------------------------------------
+  // Kalibrierung
+  // ------------------------------------------------------------------
+  async function startCalibration() {
+    if (app.demo) { showNotice('Im Testmodus gibt es kein Mikrofon zum Einmessen. Bitte den Testmodus ausschalten.', 'mic'); return; }
+    const ok = await startMic();
+    if (!ok || !settingsOpen()) return;
+    rt.calib = { until: performance.now() + 3000, samples: [] };
+    updateCalibButton();
+  }
+  function finishCalibration() {
+    const s = rt.calib.samples.slice().sort((x, y) => x - y);
+    rt.calib = null;
+    if (s.length < 10) { updateCalibButton(); return; }
+    const median = s[Math.floor(s.length / 2)];
+    const g = activeGroup();
+    markDirty(g.id);
+    // Ruhe soll knapp über 0 liegen (ca. 5 % der Skala)
+    g.floorDb = Math.round(clamp(median - g.spanDb * 0.05, -100, -20));
+    saveApp();
+    fillForm();
+    updateCalibButton(`Ruhepegel gemessen (${fmtNum(median, 0)} dBFS)`);
+  }
+  let calibResetTimer = null;
+  function updateCalibButton(doneText) {
+    const btn = $('#calibrateBtn');
+    clearTimeout(calibResetTimer);
+    if (rt.calib) {
+      const left = Math.max(0, Math.ceil((rt.calib.until - performance.now()) / 1000));
+      btn.textContent = `Bitte Ruhe … ${left}`;
+      btn.disabled = true;
+    } else {
+      btn.disabled = false;
+      btn.textContent = doneText || 'Ruhe messen (3 s)';
+      if (doneText) calibResetTimer = setTimeout(() => { if (!rt.calib) btn.textContent = 'Ruhe messen (3 s)'; }, 4000);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Darstellung
+  // ------------------------------------------------------------------
+  const el = {
+    body: document.body,
+    light: $('#light'),
+    sockets: $$('.socket'),
+    groupName: $('#groupName'),
+    stateLabel: $('#stateLabel'),
+    meterWrap: $('#meterWrap'),
+    mainLeds: $('#mainLeds'),
+    previewWrap: $('#previewWrap'),
+    previewLeds: $('#previewLeds'),
+    previewLevel: $('#previewLevel'),
+    timerWrap: $('#timerWrap'),
+    timerCaption: $('#timerCaption'),
+    timer: $('#timer'),
+    ringProg: $('#ringProg'),
+    statsWrap: $('#statsWrap'),
+    chips: $('#chips'),
+    statbar: $('.statbar'),
+    statSegs: $$('.statbar span'),
+    statEmpty: $('#statEmpty'),
+    pG: $('#pG'), pY: $('#pY'), pR: $('#pR'), redCount: $('#redCount'),
+    startBtn: $('#startBtn'),
+    startText: $('#startText'),
+    micTestBtn: $('#micTestBtn'),
+    groupSelect: $('#groupSelect'),
+    demoBar: $('#demoBar'),
+  };
+  const last = {};
+  const setText = (node, key, text) => { if (last[key] !== text) { last[key] = text; node.textContent = text; } };
+
+  function buildLeds(container) {
+    container.textContent = '';
+    for (let i = 0; i < LED_COUNT; i++) container.appendChild(document.createElement('i'));
+    container._zones = '';
+    container._lit = -1;
+    container._peak = -1;
+  }
+
+  function renderLeds(container, wrap, g, level, peak) {
+    const segs = container.children;
+    const zkey = g.yellow + '/' + g.red;
+    if (container._zones !== zkey) {
+      container._zones = zkey;
+      for (let i = 0; i < LED_COUNT; i++) {
+        const pos = ((i + 0.5) / LED_COUNT) * 100;
+        segs[i].className = pos >= g.red ? 'z2' : pos >= g.yellow ? 'z1' : 'z0';
+      }
+      container._lit = -1;
+      container._peak = -1;
+      wrap.style.setProperty('--y', g.yellow + '%');
+      wrap.style.setProperty('--r', g.red + '%');
+    }
+    const lit = Math.round((level / 100) * LED_COUNT);
+    if (lit !== container._lit) {
+      for (let i = 0; i < LED_COUNT; i++) segs[i].classList.toggle('on', i < lit);
+      container._lit = lit;
+    }
+    const pk = peak > 1 ? clamp(Math.round((peak / 100) * LED_COUNT) - 1, 0, LED_COUNT - 1) : -1;
+    if (pk !== container._peak) {
+      if (container._peak >= 0) segs[container._peak].classList.remove('pk');
+      if (pk >= 0) segs[pk].classList.add('pk');
+      container._peak = pk;
+    }
+  }
+
+  function render() {
+    const g = activeGroup();
+    const measuring = isMeasuring();
+    const s = measuring ? rt.state : -1;
+
+    if (last.state !== s) {
+      const prev = last.state;
+      last.state = s;
+      el.body.dataset.state = String(s);
+      el.sockets.forEach((sock) => sock.classList.toggle('on', Number(sock.dataset.lamp) === s));
+      if (prev !== undefined && s >= 0) {
+        el.stateLabel.classList.remove('pop');
+        void el.stateLabel.offsetWidth;
+        el.stateLabel.classList.add('pop');
+      }
+    }
+
+    const canResume = resumable();
+    const finished = rt.elapsed > 0 && !canResume;
+    let label;
+    if (finished && !rt.running && !settingsOpen()) label = 'Zeit ist um!';
+    else if (s >= 0) label = [g.labels.green, g.labels.yellow, g.labels.red][s];
+    else if (startBusy) label = 'Mikrofon wird gestartet …';
+    else if (finished) label = 'Zeit ist um!';
+    else if (canResume) label = 'Pausiert';
+    else label = 'Bereit – „Start“ drücken';
+    setText(el.stateLabel, 'label', label);
+    el.stateLabel.classList.toggle('small', s < 0);
+    const aria = s >= 0 ? `Ampel ${STATE_NAMES[s]}${label ? ': ' + label : ''}` : `Ampel aus – ${label}`;
+    if (last.aria !== aria) { last.aria = aria; el.light.setAttribute('aria-label', aria); }
+
+    setText(el.groupName, 'group', g.name);
+
+    // Leuchtstärke & Hitze als CSS-Variablen
+    const lvl = measuring ? Math.round(rt.level / 5) / 20 : 0;  // grob gestuft: weniger Neuzeichnen
+    if (last.lvl !== lvl) { last.lvl = lvl; el.light.style.setProperty('--lvl', lvl.toFixed(2)); }
+    const heat = Math.round(rt.heat * 200) / 200;
+    if (last.heat !== heat) { last.heat = heat; el.body.style.setProperty('--heat', heat.toFixed(3)); }
+    const hot = rt.heat > 0.3;
+    if (last.hot !== hot) { last.hot = hot; el.body.classList.toggle('hot', hot); }
+    if (last.fx !== g.fireFx) { last.fx = g.fireFx; el.body.classList.toggle('fx', g.fireFx); }
+
+    // Pegel
+    el.meterWrap.hidden = !g.showBar;
+    if (g.showBar) renderLeds(el.mainLeds, el.meterWrap, g, measuring ? rt.level : 0, measuring ? rt.peak : 0);
+    if (settingsOpen()) {
+      renderLeds(el.previewLeds, el.previewWrap, g, measuring ? rt.level : 0, measuring ? rt.peak : 0);
+      setText(el.previewLevel, 'plevel', measuring ? String(Math.round(rt.level)) : '–');
+      setText(el.micTestBtn, 'mtb', app.demo ? 'Testmodus aktiv' : rt.analyser ? (rt.running ? 'Mikrofon läuft' : 'Mikrofon aus') : 'Mikrofon testen');
+      el.micTestBtn.disabled = app.demo || rt.running || !!rt.calib;
+      if (rt.calib) updateCalibButton();
+    }
+
+    // Zeit
+    el.timerWrap.hidden = !g.showTimer;
+    if (g.showTimer) {
+      let pct;
+      if (g.timerMin > 0) {
+        const total = g.timerMin * 60;
+        const left = Math.max(0, total - rt.elapsed);
+        setText(el.timerCaption, 'tcap', finished ? 'Ende' : 'Restzeit');
+        setText(el.timer, 'timer', fmtTime(Math.ceil(left)));
+        pct = (left / total) * 100;
+      } else {
+        setText(el.timerCaption, 'tcap', 'Laufzeit');
+        setText(el.timer, 'timer', fmtTime(rt.elapsed));
+        pct = rt.elapsed > 0 ? ((rt.elapsed % 60) / 60) * 100 : 0;
+      }
+      const off = (RING_LEN * (1 - pct / 100)).toFixed(1);
+      if (last.ring !== off) {
+        last.ring = off;
+        el.ringProg.style.strokeDashoffset = off;
+        el.ringProg.style.opacity = pct > 0.5 ? '1' : '0'; // kein Punkt bei 0
+      }
+    }
+
+    // Auswertung
+    el.statsWrap.hidden = !g.showStats;
+    if (g.showStats) {
+      const total = rt.timeIn[0] + rt.timeIn[1] + rt.timeIn[2];
+      const empty = total < 0.5;
+      el.chips.hidden = empty;
+      el.statbar.hidden = empty;
+      el.statEmpty.hidden = !empty;
+      if (!empty) {
+        const p = rt.timeIn.map((t) => (t / total) * 100);
+        const key = p.map((x) => x.toFixed(1)).join('/');
+        if (last.statKey !== key) {
+          last.statKey = key;
+          el.statSegs.forEach((sp, i) => { sp.style.width = p[i].toFixed(2) + '%'; });
+        }
+        setText(el.pG, 'pG', `${Math.round(p[0])} %`);
+        setText(el.pY, 'pY', `${Math.round(p[1])} %`);
+        setText(el.pR, 'pR', `${Math.round(p[2])} %`);
+        setText(el.redCount, 'rc', `${rt.redCount}×`);
+      }
+    }
+
+    // Knöpfe
+    setText(el.startText, 'start', rt.running ? 'Pause' : startBusy ? 'Abbrechen' : canResume ? 'Weiter' : 'Start');
+    if (last.running !== rt.running) { last.running = rt.running; el.body.classList.toggle('running', rt.running); }
+    if (last.faces !== g.showFaces) { last.faces = g.showFaces; el.body.classList.toggle('faces', g.showFaces); }
+    el.demoBar.hidden = !app.demo;
+  }
+
+  // ------------------------------------------------------------------
+  // Hinweise
+  // ------------------------------------------------------------------
+  let noticeType = '';
+  // Hinweisleiste direkt unter die (evtl. umgebrochene) Kopfzeile setzen
+  function placeNotice() {
+    const r = $('.topbar').getBoundingClientRect();
+    document.body.style.setProperty('--notice-top', Math.max(12, Math.round(r.bottom + 10)) + 'px');
+  }
+  function showNotice(text, type = 'info') {
+    placeNotice();
+    noticeType = type;
+    $('#noticeText').textContent = text;
+    $('#notice').hidden = false;
+    // Der modale Dialog verdeckt die normale Hinweisleiste – dort zusätzlich anzeigen
+    $('#dlgNoticeText').textContent = text;
+    $('#dlgNotice').hidden = !settingsOpen();
+  }
+  function hideNotice(type) {
+    if (type && type !== noticeType && !(type === 'mic' && noticeType === 'micinfo')) return;
+    $('#notice').hidden = true;
+    $('#dlgNotice').hidden = true;
+    noticeType = '';
+  }
+
+  // ------------------------------------------------------------------
+  // Lerngruppen & Einstellungen
+  // ------------------------------------------------------------------
+  function renderGroupSelect() {
+    const sel = el.groupSelect;
+    sel.textContent = '';
+    for (const g of app.groups) {
+      const o = document.createElement('option');
+      o.value = g.id;
+      o.textContent = g.name;
+      sel.appendChild(o);
+    }
+    sel.value = app.activeId;
+  }
+
+  function switchGroup(id) {
+    if (id === app.activeId) return;
+    if (!app.groups.some((g) => g.id === id)) return;
+    if (rt.running) pausePhase();
+    // pausePhase kann Änderungen aus anderen Tabs übernommen haben
+    if (!app.groups.some((g) => g.id === id)) { renderGroupSelect(); fillForm(); render(); return; }
+    if (rt.calib) { rt.calib = null; }
+    app.activeId = id;
+    saveApp();
+    resetSession();
+    resetMeasurement();
+    renderGroupSelect();
+    fillForm();
+    updateCalibButton();
+    render();
+  }
+
+  const fmtOut = {
+    yellow: (v) => String(v),
+    red: (v) => String(v),
+    spanDb: (v) => `${sensitivityPct(v)} %`,
+    floorDb: (v) => `${v} dBFS`,
+    smoothing: (v) => `${fmtNum(v)} s`,
+    yellowDelay: (v) => `${fmtNum(v)} s`,
+    redDelay: (v) => `${fmtNum(v)} s`,
+    downDelay: (v) => `${fmtNum(v)} s`,
+    soundVolume: (v) => `${Math.round(v * 100)} %`,
+  };
+
+  function getPath(obj, path) { return path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj); }
+  function setPath(obj, path, value) {
+    const keys = path.split('.');
+    const lastKey = keys.pop();
+    const target = keys.reduce((o, k) => o[k], obj);
+    target[lastKey] = value;
+  }
+
+  function fillForm() {
+    const g = activeGroup();
+    for (const input of $$('#settings [data-key]')) {
+      const key = input.dataset.key;
+      const v = getPath(g, key);
+      if (input.type === 'checkbox') input.checked = !!v;
+      else if (input.dataset.invert) input.value = String(-v);
+      else if (document.activeElement !== input || input.type === 'range') input.value = String(v);
+    }
+    for (const out of $$('#settings [data-out]')) {
+      const key = out.dataset.out;
+      out.textContent = fmtOut[key] ? fmtOut[key](getPath(g, key)) : String(getPath(g, key));
+    }
+    $('#f-theme').value = app.theme;
+    $('[data-global="demo"]').checked = app.demo;
+    const dev = $('#f-device');
+    if (app.deviceId && ![...dev.options].some((o) => o.value === app.deviceId)) {
+      const o = document.createElement('option');
+      o.value = app.deviceId;
+      o.textContent = 'Gespeichertes Mikrofon';
+      dev.appendChild(o);
+    }
+    dev.value = app.deviceId;
+  }
+
+  function applyField(input, key, v) {
+    const g = activeGroup();
+    markDirty(g.id);
+    setPath(g, key, v);
+    if (key === 'yellow' && g.yellow >= g.red) g.red = Math.min(100, g.yellow + 1);
+    if (key === 'red' && g.red <= g.yellow) g.yellow = Math.max(1, g.red - 1);
+    const norm = normalizeGroup(g);
+    if (key === 'name') norm.name = String(v).slice(0, 40); // nicht während des Tippens trimmen
+    Object.assign(g, norm);
+    saveApp();
+    if (key === 'name') renderGroupSelect();
+    fillForm();
+    render();
+  }
+
+  function onFieldInput(ev) {
+    const input = ev.target;
+    const key = input.dataset.key;
+    if (!key) return;
+    if (input.type === 'number') return; // Zahlenfelder erst bei Enter/Verlassen übernehmen
+    let v;
+    if (input.type === 'checkbox') v = input.checked;
+    else if (input.type === 'range') {
+      v = num(input.value, null);
+      if (v === null) return;
+      if (input.dataset.invert) v = -v;
+    } else v = input.value;
+    applyField(input, key, v);
+  }
+
+  function onFieldChange(ev) {
+    const input = ev.target;
+    const key = input.dataset.key;
+    if (key === 'name') {
+      const g = activeGroup();
+      g.name = g.name.trim() || DEFAULT_GROUP.name;
+      markDirty(g.id);
+      saveApp(); renderGroupSelect(); fillForm(); render();
+    } else if (input.type === 'number') {
+      const v = num(input.value, null);
+      if (v !== null) applyField(input, key, v);
+      input.value = String(getPath(activeGroup(), key)); // gespeicherten (ggf. begrenzten) Wert zeigen
+    }
+  }
+
+  function onGlobalChange(ev) {
+    const input = ev.target;
+    const key = input.dataset.global;
+    if (key === 'theme') {
+      app.theme = input.value === 'light' ? 'light' : 'dark';
+      applyTheme();
+    } else if (key === 'demo') {
+      app.demo = input.checked;
+      if (app.demo) {
+        stopMic();
+        hideNotice('mic');
+      } else if (rt.running) {
+        restartMicDuringPhase();
+      }
+      resetMeasurement();
+    } else if (key === 'deviceId') {
+      app.deviceId = input.value;
+      if (rt.analyser || rt.micPromise) {
+        stopMic();
+        resetMeasurement();
+        restartMicDuringPhase();
+      }
+    }
+    saveApp();
+    render();
+  }
+
+  // Mikrofon neu starten; nur pausieren, wenn genau dieser Start scheitert (nicht ein späterer)
+  function restartMicDuringPhase() {
+    const p = startMic();
+    const myToken = rt.micToken;
+    p.then((ok) => { if (!ok && rt.running && !app.demo && rt.startToken === myToken) pausePhase(); });
+  }
+
+  function applyTheme() {
+    document.body.classList.toggle('light', app.theme === 'light');
+    $('meta[name="theme-color"]').setAttribute('content', app.theme === 'light' ? '#eef1f6' : '#07090d');
+  }
+
+  function addGroup(copyFrom) {
+    if (!confirmLoseSession()) return;
+    const base = copyFrom ? JSON.parse(JSON.stringify(copyFrom)) : {};
+    base.id = uid();
+    base.name = copyFrom ? `${copyFrom.name} (Kopie)`.slice(0, 40) : `Lerngruppe ${app.groups.length + 1}`;
+    const g = normalizeGroup(base);
+    app.groups.push(g);
+    markDirty(g.id);
+    saveApp();
+    switchGroup(g.id);
+    const nameInput = $('#f-name');
+    nameInput.focus();
+    nameInput.select();
+  }
+
+  function deleteGroup() {
+    const g = activeGroup();
+    if (!confirm(`Lerngruppe „${g.name}“ wirklich löschen?`)) return;
+    const idx = app.groups.indexOf(g);
+    app.groups.splice(idx, 1);
+    deletedIds.add(g.id);
+    if (!app.groups.length) app.groups.push(normalizeGroup({ id: uid() }));
+    const next = app.groups[Math.min(idx, app.groups.length - 1)];
+    app.activeId = ''; // erzwingt Wechsel
+    switchGroup(next.id);
+  }
+
+  function exportGroups() {
+    const data = { app: FILE_MARKER, version: 1, exported: new Date().toISOString(), groups: app.groups };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'lautstaerkeampel-lerngruppen.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  function looksLikeGroup(o) {
+    return o && typeof o === 'object' && !Array.isArray(o) && ('yellow' in o || 'red' in o || 'labels' in o);
+  }
+
+  function importGroups(file) {
+    if (!file) return;
+    if (file.size > 1000000) { alert('Die Datei ist zu groß.'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      let data;
+      try { data = JSON.parse(String(reader.result)); } catch (e) { alert('Die Datei konnte nicht gelesen werden (kein gültiges JSON).'); return; }
+      const list = Array.isArray(data) ? data : data && Array.isArray(data.groups) ? data.groups : null;
+      const marked = data && !Array.isArray(data) && data.app === FILE_MARKER;
+      if (!list || !list.length || !(marked || list.some(looksLikeGroup))) {
+        alert('Das ist keine Exportdatei der Lautstärkeampel – es wurden keine Lerngruppen gefunden.');
+        return;
+      }
+      let added = 0, replaced = 0;
+      const inFile = new Set();
+      for (const item of list.slice(0, 200)) {
+        if (!looksLikeGroup(item) && !marked) continue;
+        if (!item || typeof item !== 'object') continue;
+        const g = normalizeGroup(item);
+        if (inFile.has(g.id)) g.id = uid(); // doppelte IDs innerhalb der Datei
+        inFile.add(g.id);
+        deletedIds.delete(g.id);
+        markDirty(g.id);
+        const idx = app.groups.findIndex((x) => x.id === g.id);
+        if (idx >= 0) { app.groups[idx] = g; replaced++; } else { app.groups.push(g); added++; }
+      }
+      saveApp();
+      renderGroupSelect();
+      fillForm();
+      render();
+      alert(`Import abgeschlossen: ${added} neu, ${replaced} aktualisiert.`);
+    };
+    reader.onerror = () => alert('Die Datei konnte nicht gelesen werden.');
+    reader.readAsText(file);
+  }
+
+  async function refreshDevices() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    let devices = [];
+    try { devices = await navigator.mediaDevices.enumerateDevices(); } catch (e) { return; }
+    const inputs = devices.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default');
+    const sel = $('#f-device');
+    sel.textContent = '';
+    const def = document.createElement('option');
+    def.value = '';
+    def.textContent = 'Standardmikrofon';
+    sel.appendChild(def);
+    inputs.forEach((d, i) => {
+      const o = document.createElement('option');
+      o.value = d.deviceId;
+      o.textContent = d.label || `Mikrofon ${i + 1}`;
+      sel.appendChild(o);
+    });
+    if (app.deviceId && !inputs.some((d) => d.deviceId === app.deviceId)) {
+      const o = document.createElement('option');
+      o.value = app.deviceId;
+      // Ohne Freigabe verrät der Browser keine Geräte – dann nicht „nicht verbunden“ behaupten
+      const idsHidden = !inputs.length || inputs.every((d) => !d.label) ||
+        devices.some((d) => d.kind === 'audioinput' && !d.deviceId);
+      o.textContent = idsHidden ? 'Gespeichertes Mikrofon' : 'Gespeichertes Mikrofon (nicht verbunden)';
+      sel.appendChild(o);
+    }
+    sel.value = app.deviceId;
+    if (sel.value !== app.deviceId) sel.value = '';
+  }
+
+  function openSettings() {
+    if (settingsOpen()) return;
+    fillForm();
+    updateCalibButton();
+    setIdle(false);
+    $('#settings').showModal();
+    document.body.classList.add('dlg-open');
+    $('#dlgNoticeText').textContent = $('#noticeText').textContent;
+    $('#dlgNotice').hidden = $('#notice').hidden;
+    refreshDevices();
+    render();
+  }
+  function onSettingsClosed() {
+    document.body.classList.remove('dlg-open');
+    $('#dlgNotice').hidden = true;
+    if (rt.calib) { rt.calib = null; updateCalibButton(); }
+    // Testmikrofon (auch ein noch laufender Start) wieder freigeben
+    if (!rt.running && !app.demo && !startBusy && (rt.analyser || rt.micPromise)) { stopMic(); resetMeasurement(); hideNotice('mic'); }
+    const g = activeGroup();
+    if (!g.name.trim()) { g.name = DEFAULT_GROUP.name; markDirty(g.id); saveApp(); renderGroupSelect(); }
+    if (rt.pendingSync && !rt.running) applySync();
+    // Fokus nicht auf einem Knopf lassen – sonst löst die Leertaste ihn erneut aus
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    armIdle();
+    render();
+  }
+
+  // Änderungen aus anderen Tabs übernehmen; die eigene aktive Lerngruppe bleibt bestehen
+  function applySync() {
+    rt.pendingSync = false;
+    dirtyIds.clear();
+    const fresh = loadApp();
+    const keepId = app.activeId;
+    Object.assign(app, fresh);
+    if (app.groups.some((g) => g.id === keepId)) {
+      app.activeId = keepId;
+    } else {
+      app.activeId = app.groups[0].id;
+      resetSession();
+      resetMeasurement();
+    }
+    renderGroupSelect(); applyTheme(); fillForm(); render();
+  }
+
+  // ------------------------------------------------------------------
+  // Vollbild
+  // ------------------------------------------------------------------
+  const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+  function toggleFullscreen() {
+    const root = document.documentElement;
+    if (fsElement()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) { const p = exit.call(document); if (p && p.catch) p.catch(() => {}); }
+    } else {
+      const req = root.requestFullscreen || root.webkitRequestFullscreen;
+      if (req) { const p = req.call(root); if (p && p.catch) p.catch(() => {}); }
+    }
+  }
+  function updateFsButton() { $('#fsText').textContent = fsElement() ? 'Vollbild beenden' : 'Vollbild'; }
+
+  // ------------------------------------------------------------------
+  // Ereignisse
+  // ------------------------------------------------------------------
+  el.startBtn.addEventListener('click', (e) => { if (e.detail > 1) return; togglePhase(); });
+  $('#resetBtn').addEventListener('click', () => {
+    if (rt.elapsed > 5 && !confirm('Zeit und Auswertung wirklich zurücksetzen?')) return;
+    resetSession();
+  });
+  $('#settingsBtn').addEventListener('click', openSettings);
+  $('#closeSettings').addEventListener('click', () => $('#settings').close());
+  $('#settings').addEventListener('close', onSettingsClosed);
+  $('#fullscreenBtn').addEventListener('click', toggleFullscreen);
+  if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) {
+    $('#fullscreenBtn').hidden = true;
+  }
+  document.addEventListener('fullscreenchange', updateFsButton);
+  document.addEventListener('webkitfullscreenchange', updateFsButton);
+  $('#noticeClose').addEventListener('click', () => hideNotice());
+
+  // Nach Mausklick auf einen Kopfzeilen-Knopf den Fokus lösen (Leertaste = Start/Pause)
+  document.querySelector('.topbar').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && e.detail > 0) b.blur();
+  });
+
+  el.groupSelect.addEventListener('change', (e) => {
+    const id = e.target.value;
+    if (!confirmLoseSession(`Zur Lerngruppe „${(app.groups.find((g) => g.id === id) || {}).name || ''}“ wechseln? Zeit und Auswertung der laufenden Arbeitsphase werden zurückgesetzt.`)) {
+      e.target.value = app.activeId;
+      e.target.blur();
+      return;
+    }
+    switchGroup(id);
+    e.target.blur();
+  });
+
+  for (const input of $$('#settings [data-key]')) {
+    input.addEventListener('input', onFieldInput);
+    input.addEventListener('change', onFieldChange);
+  }
+  for (const input of $$('#settings [data-global]')) input.addEventListener('change', onGlobalChange);
+
+  $('#micTestBtn').addEventListener('click', async () => {
+    ensureCtx();
+    if (rt.analyser) { if (!rt.running) { stopMic(); resetMeasurement(); } }
+    else await startMic();
+    render();
+  });
+  $('#calibrateBtn').addEventListener('click', startCalibration);
+  $('#takeYellowBtn').addEventListener('click', () => takeLevel('yellow'));
+  $('#takeRedBtn').addEventListener('click', () => takeLevel('red'));
+  $('#testSoundBtn').addEventListener('click', () => playTone('red'));
+  $('#newGroupBtn').addEventListener('click', () => addGroup(null));
+  $('#dupGroupBtn').addEventListener('click', () => addGroup(activeGroup()));
+  $('#delGroupBtn').addEventListener('click', deleteGroup);
+  $('#exportBtn').addEventListener('click', exportGroups);
+  $('#importBtn').addEventListener('click', () => $('#importFile').click());
+  $('#importFile').addEventListener('change', (e) => { importGroups(e.target.files[0]); e.target.value = ''; });
+
+  function takeLevel(which) {
+    if (!isMeasuring()) { showNotice('Bitte zuerst „Mikrofon testen“ drücken, damit ein Pegel gemessen werden kann.', 'mic'); return; }
+    const g = activeGroup();
+    markDirty(g.id);
+    const v = Math.round(rt.level);
+    if (which === 'yellow') {
+      g.yellow = clamp(v, 1, 99);
+      if (g.red <= g.yellow) g.red = Math.min(100, g.yellow + 5);
+    } else {
+      g.red = clamp(v, 2, 100);
+      if (g.red <= g.yellow) g.yellow = Math.max(1, g.red - 5);
+    }
+    Object.assign(g, normalizeGroup(g));
+    saveApp(); fillForm(); render();
+  }
+
+  $('#demoLevel').value = String(rt.demoLevel); // Firefox stellt Formularwerte beim Neuladen wieder her
+  $('#demoLevel').addEventListener('input', (e) => { rt.demoLevel = num(e.target.value, 0); });
+
+  document.addEventListener('keydown', (e) => {
+    armIdle();
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (settingsOpen()) return;
+    const t = e.target;
+    const tag = t && t.tagName;
+    const textLike = t && (t.isContentEditable || tag === 'TEXTAREA' ||
+      (tag === 'INPUT' && !['range', 'checkbox', 'button', 'radio'].includes(t.type)));
+    if (textLike) return;
+    const isSpace = e.code === 'Space' || e.key === ' ';
+    if (tag === 'SELECT' && !isSpace) return; // Buchstaben springen in der Auswahl zu Einträgen
+    if (isSpace) {
+      e.preventDefault(); // verhindert auch, dass ein fokussierter Knopf/Regler/Auswahl reagiert
+      if (t && t !== document.body && t.blur) t.blur();
+      if (!e.repeat) togglePhase();
+    } else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFullscreen(); }
+    else if (e.key === 'e' || e.key === 'E') { e.preventDefault(); openSettings(); }
+  });
+  document.addEventListener('keyup', (e) => {
+    // Firefox löst Knöpfe beim Loslassen der Leertaste aus
+    if ((e.code === 'Space' || e.key === ' ') && !settingsOpen() && e.target && e.target.tagName === 'BUTTON') e.preventDefault();
+  });
+  for (const type of ['pointermove', 'pointerdown', 'touchstart']) {
+    document.addEventListener(type, armIdle, { passive: true });
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      if (rt.running) requestWakeLock();
+      if (rt.ctx && rt.ctx.state !== 'running') rt.ctx.resume().catch(() => {});
+    }
+  });
+  window.addEventListener('resize', () => { resizeFire(); if (!$('#notice').hidden) placeNotice(); });
+  if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+    navigator.mediaDevices.addEventListener('devicechange', () => { if (rt.analyser) refreshDevices(); });
+  }
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY) return;
+    if (rt.running || settingsOpen()) {
+      // Bis hierhin war alles gespeichert; ab jetzt zählen nur neue eigene Änderungen
+      dirtyIds.clear();
+      rt.pendingSync = true;
+      return;
+    }
+    applySync();
+  });
+
+  // ------------------------------------------------------------------
+  // Start
+  // ------------------------------------------------------------------
+  buildLeds(el.mainLeds);
+  buildLeds(el.previewLeds);
+  makeSprites();
+  resizeFire();
+  applyTheme();
+  renderGroupSelect();
+  fillForm();
+  render();
+  setInterval(tick, TICK_MS);
+})();
+</script>
+</body>
+</html>
